@@ -62,7 +62,7 @@
   <rect x="290" y="236" width="60" height="60" rx="6" fill="#0b0f18" stroke="#3a4560"/>
   <circle cx="298" cy="244" r="2" fill="#3a4560"/>
   <text class="m" x="320" y="270" font-size="11" text-anchor="middle" fill="#7d8aa0">MCU</text>
-  <text class="m" x="360" y="414" font-size="11.5" text-anchor="middle" fill="#7d8aa0">firmware/spi_bridge</text>
+  <text class="m" x="360" y="414" font-size="11.5" text-anchor="middle" fill="#7d8aa0">firmware/blackpill_bridge</text>
 
   <g class="t pin" text-anchor="end" fill="#b6c1d3">
     <text x="440" y="204">SCK</text>

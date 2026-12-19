@@ -3,6 +3,8 @@ import {
   AudioWaveform,
   Binary,
   CircuitBoard,
+  Code2,
+  SlidersHorizontal,
   Crosshair,
   FlaskConical,
   GraduationCap,
@@ -19,6 +21,8 @@ import { cx } from "./ui";
 
 const NAV: { id: ViewId; label: string; hint: string; icon: ReactNode; group: string }[] = [
   { id: "gen", label: "Генератор", hint: "Частота, уровень, свип", icon: <Radio size={16} />, group: "Прибор" },
+  { id: "code", label: "Правка кода", hint: "Сценарии, скетч моста", icon: <Code2 size={16} />, group: "Прибор" },
+  { id: "adjust", label: "Регулировка", hint: "Опора, ICP, паспорт платы", icon: <SlidersHorizontal size={16} />, group: "Прибор" },
   { id: "arch", label: "Архитектура", hint: "Блок-схема кристалла", icon: <Microchip size={16} />, group: "Устройство" },
   { id: "board", label: "Плата EVB", hint: "Разъёмы, джамперы, питание", icon: <CircuitBoard size={16} />, group: "Устройство" },
   { id: "registers", label: "Регистры", hint: "R0–R7, биты, чтение", icon: <Binary size={16} />, group: "Устройство" },

@@ -16,10 +16,14 @@ import { HardwareView } from "./views/HardwareView";
 import { LearnView } from "./views/LearnView";
 import { AboutView } from "./views/AboutView";
 import { GeneratorView } from "./views/GeneratorView";
+import { CodeView } from "./views/CodeView";
+import { AdjustView } from "./views/AdjustView";
 import type { ViewId } from "./lib/types";
 
 const VIEWS: Record<ViewId, () => ReactNode> = {
   gen: () => <GeneratorView />,
+  code: () => <CodeView />,
+  adjust: () => <AdjustView />,
   arch: () => <ArchitectureView />,
   board: () => <BoardView />,
   planner: () => <PlannerView />,
@@ -55,7 +59,7 @@ export default function App() {
 
   // keyboard shortcuts: ⌘/Ctrl+1…9 views in sidebar order, ⌘/Ctrl+0 About, ⌘/Ctrl+J console
   useEffect(() => {
-    const order: ViewId[] = ["gen", "arch", "board", "registers", "planner", "loop", "noise", "lab", "hardware"];
+    const order: ViewId[] = ["gen", "code", "adjust", "arch", "board", "registers", "planner", "loop", "noise"];
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       if (e.key === "0") {

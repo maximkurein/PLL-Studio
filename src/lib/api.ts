@@ -43,10 +43,14 @@ export async function rpc<T = unknown>(cmd: string, args: Record<string, unknown
 }
 
 /** Save a text file: native dialog in Tauri, download in the browser. */
-export async function saveTextFile(defaultName: string, text: string): Promise<string | null> {
+export async function saveTextFile(
+  defaultName: string,
+  text: string,
+  filter: { name: string; extensions: string[] } = { name: "Конфигурация 8V97051", extensions: ["txt"] }
+): Promise<string | null> {
   if (isTauri) {
     const { save } = await import("@tauri-apps/plugin-dialog");
-    const path = await save({ defaultPath: defaultName, filters: [{ name: "Конфигурация 8V97051", extensions: ["txt"] }] });
+    const path = await save({ defaultPath: defaultName, filters: [filter] });
     if (!path) return null;
     await invoke("save_text", { path, text });
     return path;
@@ -77,4 +81,16 @@ export async function openTextFile(): Promise<string | null> {
     };
     inp.click();
   });
+}
+
+/** «Правка кода»: files, outside editors, make + OpenOCD for the bridge — desktop only. */
+export async function codeCall<T = unknown>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!isTauri) throw new Error("Файлы и сборка доступны только в настольном приложении");
+  return invoke<T>("code", { cmd, args });
+}
+
+/** Local date for the board passport, YYYY-MM-DD HH:MM. */
+export function localStamp(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }

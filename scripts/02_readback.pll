@@ -1,0 +1,8 @@
+# Сверка: записать всё R7→R0 и прочитать обратно.
+# Для штатного USB EVB нужен SCLKE = 1 и запаянный R2 (MUX_OUT → MISO).
+set SCLKE = 1
+write all
+read all
+expect DEV_ID = 6
+expect REV_ID = 1
+expect SPI_ERROR = 0

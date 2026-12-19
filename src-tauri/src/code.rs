@@ -1,0 +1,647 @@
+//! «Правка кода» (desktop only): files of two projects edited in the studio or in
+//! an outside editor, the Black Pill bridge built with make and flashed with OpenOCD.
+//!
+//! - «Сценарии» — register scripts `.pll` (see `pll_core::script`), in
+//!   `~/Documents/PLL Studio/scripts`, seeded with the examples from `scripts/`.
+//! - «Мост Black Pill» — `firmware/blackpill_bridge` (C, bare metal, STM32F411CEU6)
+//!   from the repository, or a copy in `~/Documents/PLL Studio/blackpill_bridge`
+//!   when the studio runs elsewhere. Built with `make` (arm-none-eabi-gcc), flashed
+//!   with `make flash` (ST-Link + OpenOCD, program verify reset), then the bridge
+//!   is asked «?» over its serial port. The same folder opens in Pill Studio
+//!   (`--project`) for SWD debugging.
+//!
+//! Outside editors: Zed, VS Code, Cursor, the system editor or a command of your
+//! own (same rules as DDS Studio and Pill Studio). An app started from the Dock
+//! does not inherit the shell PATH, so install locations are checked first.
+
+use pll_core::transport::{Link, SerialBridge};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, UNIX_EPOCH};
+
+const EXAMPLES: [(&str, &str); 3] = [
+    ("01_start_2450.pll", include_str!("../../scripts/01_start_2450.pll")),
+    ("02_readback.pll", include_str!("../../scripts/02_readback.pll")),
+    ("03_hop.pll", include_str!("../../scripts/03_hop.pll")),
+];
+const BRIDGE: [(&str, &str); 5] = [
+    ("Core/Src/main.c", include_str!("../../firmware/blackpill_bridge/Core/Src/main.c")),
+    ("Core/Src/startup.c", include_str!("../../firmware/blackpill_bridge/Core/Src/startup.c")),
+    ("Makefile", include_str!("../../firmware/blackpill_bridge/Makefile")),
+    ("STM32F411CEUX_FLASH.ld", include_str!("../../firmware/blackpill_bridge/STM32F411CEUX_FLASH.ld")),
+    (".gitignore", "build/\n"),
+];
+pub const BRIDGE_ELF: &str = "build/pll_bridge.elf";
+const NEW_SCRIPT: &str = "# Новый сценарий. Справка — кнопка «?» над редактором.\nfreq 2450 MHz\nrf on\nwait 20 ms\nexpect lock\n";
+
+// ───────────── settings ─────────────
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct CodeSettings {
+    /// auto | zed | vscode | cursor | system | custom
+    pub editor: String,
+    /// own command with {file} and {line}
+    pub editor_cmd: String,
+    /// check the script / build the sketch after every save (also an outside editor's)
+    pub autobuild: bool,
+    /// serial port (USB-UART adapter) of the bridge, for the check after flashing
+    pub port: String,
+    /// own scripts folder; empty — ~/Documents/PLL Studio/scripts
+    pub scripts_dir: String,
+}
+
+impl Default for CodeSettings {
+    fn default() -> Self {
+        CodeSettings {
+            editor: "auto".into(),
+            editor_cmd: String::new(),
+            autobuild: true,
+            port: String::new(),
+            scripts_dir: String::new(),
+        }
+    }
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct JobState {
+    pub kind: String,
+    pub running: bool,
+    pub ok: Option<bool>,
+    pub lines: Vec<String>,
+    /// after «Собрать и прошить»: what the bridge answered to «?»
+    pub ident: Option<String>,
+}
+
+pub struct CodeCtx {
+    cfg: Option<PathBuf>,
+    settings: CodeSettings,
+    job: Arc<Mutex<JobState>>,
+}
+
+impl CodeCtx {
+    pub fn new(cfg: Option<PathBuf>) -> Self {
+        let settings = cfg
+            .as_ref()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        CodeCtx { cfg, settings, job: Arc::new(Mutex::new(JobState::default())) }
+    }
+
+    fn save(&self) {
+        if let Some(p) = &self.cfg {
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(p, serde_json::to_string_pretty(&self.settings).unwrap_or_default());
+        }
+    }
+}
+
+// ───────────── paths and tools ─────────────
+
+fn home() -> PathBuf {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
+}
+
+fn docs() -> PathBuf {
+    home().join("Documents").join("PLL Studio")
+}
+
+fn expand(s: &str) -> PathBuf {
+    match s.strip_prefix("~/") {
+        Some(rest) => home().join(rest),
+        None => PathBuf::from(s),
+    }
+}
+
+fn scripts_dir(s: &CodeSettings) -> PathBuf {
+    if s.scripts_dir.trim().is_empty() {
+        docs().join("scripts")
+    } else {
+        expand(s.scripts_dir.trim())
+    }
+}
+
+/// The bridge firmware folder: the repository's own when present, else a copy in Documents.
+pub fn sketch_dir() -> PathBuf {
+    let cands = [
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../firmware/blackpill_bridge"),
+        home().join("Project/PLL-Studio/firmware/blackpill_bridge"),
+    ];
+    cands
+        .into_iter()
+        .find(|p| p.join("Core/Src/main.c").is_file())
+        .map(|p| p.canonicalize().unwrap_or(p))
+        .unwrap_or_else(|| docs().join("blackpill_bridge"))
+}
+
+/// Create the folders and the starting files once.
+fn seed(s: &CodeSettings) {
+    let sd = scripts_dir(s);
+    if !sd.exists() && std::fs::create_dir_all(&sd).is_ok() {
+        for (name, text) in EXAMPLES {
+            let _ = std::fs::write(sd.join(name), text);
+        }
+    }
+    let k = sketch_dir();
+    if !k.join("Core/Src/main.c").is_file() {
+        for (rel, text) in BRIDGE {
+            let p = k.join(rel);
+            if let Some(d) = p.parent() {
+                let _ = std::fs::create_dir_all(d);
+            }
+            let _ = std::fs::write(p, text);
+        }
+    }
+}
+
+/// PATH for child processes: the app from the Dock gets only /usr/bin:/bin, so Homebrew is added.
+fn tool_path() -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|v| std::env::split_paths(&v).collect()).unwrap_or_default();
+    if !cfg!(windows) {
+        for d in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            let d = PathBuf::from(d);
+            if !dirs.contains(&d) {
+                dirs.push(d);
+            }
+        }
+        dirs.push(home().join("bin"));
+        dirs.push(home().join(".local/bin"));
+    } else {
+        dirs.push(r"C:\msys64\usr\bin".into());
+        dirs.push(r"C:\Program Files (x86)\GNU Arm Embedded Toolchain\bin".into());
+        dirs.push(r"C:\openocd\bin".into());
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+fn find_tool(name: &str) -> Option<PathBuf> {
+    let file = if cfg!(windows) { format!("{name}.exe") } else { name.to_string() };
+    std::env::split_paths(&tool_path()).map(|d| d.join(&file)).find(|p| p.is_file())
+}
+
+// ───────────── editors ─────────────
+
+const EDITORS: [(&str, &str); 6] = [
+    ("auto", "Автоматически"),
+    ("zed", "Zed"),
+    ("vscode", "VS Code"),
+    ("cursor", "Cursor"),
+    ("system", if cfg!(windows) { "Блокнот" } else if cfg!(target_os = "macos") { "TextEdit" } else { "Системный редактор" }),
+    ("custom", "Своя команда"),
+];
+
+fn first(cands: Vec<PathBuf>, on_path: &str) -> Option<String> {
+    cands
+        .into_iter()
+        .find(|p| p.is_file())
+        .or_else(|| find_tool(on_path))
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+fn find_editor(id: &str) -> Option<String> {
+    let h = home();
+    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
+    match id {
+        "zed" => first(
+            vec![
+                "/Applications/Zed.app/Contents/MacOS/cli".into(),
+                h.join("Applications/Zed.app/Contents/MacOS/cli"),
+                h.join(".local/bin/zed"),
+                local.join(r"Programs\Zed\bin\zed.exe"),
+            ],
+            "zed",
+        ),
+        "vscode" => first(
+            vec![
+                "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code".into(),
+                h.join("Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"),
+                local.join(r"Programs\Microsoft VS Code\bin\code.cmd"),
+            ],
+            "code",
+        ),
+        "cursor" => first(
+            vec![
+                "/Applications/Cursor.app/Contents/Resources/app/bin/cursor".into(),
+                h.join("Applications/Cursor.app/Contents/Resources/app/bin/cursor"),
+                local.join(r"Programs\cursor\resources\app\bin\cursor.cmd"),
+            ],
+            "cursor",
+        ),
+        "system" => Some(if cfg!(windows) { "notepad.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" }.into()),
+        _ => None,
+    }
+}
+
+/// Split a command line on spaces outside quotes.
+fn split(cmd: &str) -> Vec<String> {
+    let (mut out, mut cur, mut quote) = (vec![], String::new(), None);
+    for c in cmd.chars() {
+        match (c, quote) {
+            ('"' | '\'', None) => quote = Some(c),
+            (q, Some(open)) if q == open => quote = None,
+            (' ', None) => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Program and arguments that open `file` at `line` in editor `id`.
+fn editor_command(id: &str, custom: &str, file: &str, line: u32) -> Result<(String, Vec<String>, &'static str), String> {
+    let at = format!("{file}:{line}");
+    let id = if id == "auto" {
+        ["zed", "cursor", "vscode", "system"].into_iter().find(|k| find_editor(k).is_some()).unwrap_or("system")
+    } else {
+        id
+    };
+    let label = EDITORS.iter().find(|e| e.0 == id).map(|e| e.1).unwrap_or("редактор");
+    match id {
+        "zed" => Ok((find_editor("zed").ok_or("Zed не найден")?, vec![at], label)),
+        "vscode" | "cursor" => Ok((find_editor(id).ok_or(format!("{label} не найден"))?, vec!["-g".into(), at], label)),
+        "system" => {
+            if cfg!(target_os = "macos") {
+                Ok(("open".into(), vec!["-a".into(), "TextEdit".into(), file.into()], label))
+            } else {
+                Ok((find_editor("system").unwrap_or_default(), vec![file.into()], label))
+            }
+        }
+        "custom" => {
+            let t = custom.trim();
+            if t.is_empty() {
+                return Err("не задана своя команда редактора".into());
+            }
+            if !t.contains("{file}") {
+                return Ok((t.trim_matches('"').to_string(), vec!["-g".into(), at], label));
+            }
+            let mut w = split(t).into_iter().map(|w| w.replace("{file}", file).replace("{line}", &line.to_string()));
+            let exe = w.next().unwrap_or_default();
+            Ok((exe, w.collect(), label))
+        }
+        other => Err(format!("неизвестный редактор {other}")),
+    }
+}
+
+// ───────────── files ─────────────
+
+fn mtime_ms(p: &Path) -> Option<f64> {
+    let t = std::fs::metadata(p).ok()?.modified().ok()?;
+    Some(t.duration_since(UNIX_EPOCH).ok()?.as_secs_f64() * 1e3)
+}
+
+fn list(dir: &Path, exts: &[&str]) -> Vec<Value> {
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect())
+        .unwrap_or_default();
+    v.retain(|p| p.is_file() && p.extension().and_then(|e| e.to_str()).is_some_and(|e| exts.contains(&e.to_lowercase().as_str())));
+    v.sort();
+    v.into_iter()
+        .map(|p| {
+            json!({
+                "name": p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                "path": p.to_string_lossy(),
+                "mtime_ms": mtime_ms(&p),
+                "size": std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
+/// Only files of the two projects can be read or written from the page.
+fn allowed(s: &CodeSettings, path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path);
+    let parent = p.parent().ok_or("неверный путь")?;
+    let parent = parent.canonicalize().map_err(|e| format!("{}: {e}", parent.display()))?;
+    let k = sketch_dir();
+    let roots = [scripts_dir(s), k.join("Core/Src"), k.join("Core/Inc"), k];
+    let ok = roots.iter().any(|r| r.canonicalize().is_ok_and(|r| parent == r));
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    if !ok || !(["pll", "txt", "h", "c", "ld"].contains(&ext.as_str()) || name == "Makefile") {
+        return Err(format!("файл вне папок студии: {path}"));
+    }
+    Ok(parent.join(p.file_name().ok_or("неверный путь")?))
+}
+
+fn sketch_version(dir: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(dir.join("Core/Src/main.c")).ok()?;
+    let i = t.find("\"PLLBRIDGE ")?;
+    let rest = &t[i + 11..];
+    Some(rest.split(|c: char| c == ' ' || c == '"').next()?.to_string())
+}
+
+// ───────────── build / flash jobs (make, OpenOCD) ─────────────
+
+fn run_logged(job: &Arc<Mutex<JobState>>, dir: &Path, prog: &Path, args: &[String]) -> bool {
+    let push = |l: String| job.lock().unwrap().lines.push(l);
+    push(format!("$ {} {}", prog.file_name().map(|n| n.to_string_lossy()).unwrap_or_default(), args.join(" ")));
+    let child = Command::new(prog)
+        .args(args)
+        .current_dir(dir)
+        .env("PATH", tool_path())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(e) => {
+            push(format!("не запустить: {e}"));
+            return false;
+        }
+    };
+    let err = child.stderr.take().map(|s| {
+        let j = job.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(s).lines().map_while(|l| l.ok()) {
+                j.lock().unwrap().lines.push(l);
+            }
+        })
+    });
+    if let Some(out) = child.stdout.take() {
+        for l in BufReader::new(out).lines().map_while(|l| l.ok()) {
+            push(l);
+        }
+    }
+    if let Some(h) = err {
+        let _ = h.join();
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+/// Tools the bridge needs: (name, found path).
+fn tools() -> Vec<(&'static str, Option<String>)> {
+    ["make", "arm-none-eabi-gcc", "openocd"]
+        .into_iter()
+        .map(|t| (t, find_tool(t).map(|p| p.to_string_lossy().into_owned())))
+        .collect()
+}
+
+/// Ask the bridge «?» and compare its version with the source.
+fn verify_bridge(job: &Arc<Mutex<JobState>>, port: &str, want: Option<String>) -> bool {
+    job.lock().unwrap().lines.push(format!("Сверка: запрос «?» к мосту на {port}…"));
+    match SerialBridge::open(port, 115_200) {
+        Ok(b) => {
+            let ident = b.info().detail;
+            let ver = ident.split_whitespace().nth(1).map(str::to_string);
+            let same = want.is_none() || ver == want;
+            let mut j = job.lock().unwrap();
+            j.lines.push(format!("Мост ответил: {ident}"));
+            if !same {
+                j.lines.push(format!(
+                    "Версия {} не та, что в исходнике ({}): в плате другая прошивка",
+                    ver.unwrap_or_default(),
+                    want.unwrap_or_default()
+                ));
+            }
+            j.ident = Some(ident);
+            same
+        }
+        Err(e) => {
+            job.lock().unwrap().lines.push(format!("Сверка не прошла: {e}"));
+            false
+        }
+    }
+}
+
+fn start_job(ctx: &CodeCtx, kind: &str) -> Result<(), String> {
+    if ctx.job.lock().unwrap().running {
+        return Err("уже идёт сборка — дождитесь конца".into());
+    }
+    let s = ctx.settings.clone();
+    let need: &[&str] = match kind {
+        "compile" => &["make", "arm-none-eabi-gcc"],
+        "flash" => &["make", "arm-none-eabi-gcc", "openocd"],
+        "probe" => &["make", "openocd"],
+        _ => &[],
+    };
+    let missing: Vec<&str> = need.iter().copied().filter(|t| find_tool(t).is_none()).collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "не найдено: {} — на Mac: brew install --cask gcc-arm-embedded; brew install open-ocd (их же использует Pill Studio)",
+            missing.join(", ")
+        ));
+    }
+    let make = find_tool("make").expect("checked");
+    let dir = sketch_dir();
+    let want = sketch_version(&dir);
+    *ctx.job.lock().unwrap() = JobState { kind: kind.into(), running: true, ..Default::default() };
+    let job = ctx.job.clone();
+    let kind = kind.to_string();
+    std::thread::spawn(move || {
+        let port = s.port.trim().to_string();
+        let mut ok = match kind.as_str() {
+            "probe" => run_logged(&job, &dir, &make, &["probe".into()]),
+            "verify" => true,
+            _ => run_logged(&job, &dir, &make, &["-j4".into()]),
+        };
+        if ok && kind == "flash" {
+            // OpenOCD: program + verify (reads the flash back) + reset
+            ok = run_logged(&job, &dir, &make, &["flash".into()]);
+            if ok && !port.is_empty() {
+                std::thread::sleep(Duration::from_millis(500));
+                ok = verify_bridge(&job, &port, want.clone());
+            } else if ok {
+                job.lock().unwrap().lines.push("Порт моста не выбран — ответ «?» не проверен (настройки «Правки кода»).".into());
+            }
+        }
+        if ok && kind == "verify" {
+            ok = !port.is_empty() && verify_bridge(&job, &port, want);
+        }
+        let mut j = job.lock().unwrap();
+        j.lines.push(if ok { "Готово.".into() } else { "Остановлено с ошибкой.".into() });
+        j.ok = Some(ok);
+        j.running = false;
+    });
+    Ok(())
+}
+
+/// Open the bridge firmware in Pill Studio (SWD: registers, g_bridge, faults).
+fn open_pill() -> Result<String, String> {
+    let dir = sketch_dir();
+    let d = dir.to_string_lossy().into_owned();
+    if cfg!(target_os = "macos") {
+        let app = ["/Applications/Pill Studio.app", &format!("{}/Applications/Pill Studio.app", home().display())]
+            .into_iter()
+            .find(|p| Path::new(p).is_dir())
+            .map(str::to_string)
+            .ok_or("Pill Studio не установлена в /Applications")?;
+        Command::new("open")
+            .args(["-a", &app, "--args", "--project", &d, "--elf", BRIDGE_ELF])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(d)
+    } else {
+        Err(format!("Откройте Pill Studio и выберите проект {d}"))
+    }
+}
+
+// ───────────── commands ─────────────
+
+fn s_arg(a: &Value, k: &str) -> Result<String, String> {
+    a.get(k).and_then(|v| v.as_str()).map(str::to_string).ok_or(format!("нет параметра {k}"))
+}
+
+fn bridge_files(k: &Path) -> Vec<Value> {
+    let mut v = list(&k.join("Core/Src"), &["c"]);
+    v.extend(list(&k.join("Core/Inc"), &["h"]));
+    for name in ["Makefile", "STM32F411CEUX_FLASH.ld"] {
+        let p = k.join(name);
+        if p.is_file() {
+            v.push(json!({ "name": name, "path": p.to_string_lossy(), "mtime_ms": mtime_ms(&p), "size": std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0) }));
+        }
+    }
+    v
+}
+
+fn info(ctx: &CodeCtx) -> Value {
+    let s = &ctx.settings;
+    seed(s);
+    let sd = scripts_dir(s);
+    let kd = sketch_dir();
+    json!({
+        "settings": s,
+        "projects": [
+            { "id": "scripts", "title": "Сценарии", "hint": "регистры 8V97051 (.pll)", "dir": sd.to_string_lossy(), "files": list(&sd, &["pll", "txt"]) },
+            { "id": "bridge", "title": "Мост Black Pill", "hint": "STM32F411, C, make + OpenOCD", "dir": kd.to_string_lossy(), "files": bridge_files(&kd) },
+        ],
+        "editors": EDITORS.iter().map(|(id, label)| json!({
+            "id": id, "label": label,
+            "found": matches!(*id, "auto" | "custom") || find_editor(id).is_some(),
+        })).collect::<Vec<_>>(),
+        "tools": tools().into_iter().map(|(n, p)| json!({ "name": n, "path": p })).collect::<Vec<_>>(),
+        "sketch_version": sketch_version(&kd),
+        "elf": kd.join(BRIDGE_ELF).is_file().then(|| kd.join(BRIDGE_ELF).to_string_lossy().into_owned()),
+        "pill_studio": cfg!(target_os = "macos") && Path::new("/Applications/Pill Studio.app").is_dir(),
+    })
+}
+
+pub fn handle(ctx: &mut CodeCtx, cmd: &str, a: &Value) -> Result<Value, String> {
+    match cmd {
+        "info" => Ok(info(ctx)),
+        "read" => {
+            let p = allowed(&ctx.settings, &s_arg(a, "path")?)?;
+            let text = std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+            Ok(json!({ "text": text, "mtime_ms": mtime_ms(&p) }))
+        }
+        "write" => {
+            let p = allowed(&ctx.settings, &s_arg(a, "path")?)?;
+            std::fs::write(&p, s_arg(a, "text")?).map_err(|e| format!("{}: {e}", p.display()))?;
+            Ok(json!({ "mtime_ms": mtime_ms(&p) }))
+        }
+        "stat" => {
+            let p = allowed(&ctx.settings, &s_arg(a, "path")?)?;
+            Ok(json!({ "mtime_ms": mtime_ms(&p) }))
+        }
+        "new" => {
+            let mut name = s_arg(a, "name")?.trim().to_string();
+            if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+                return Err("имя файла без папок, например мой_сценарий.pll".into());
+            }
+            if !name.to_lowercase().ends_with(".pll") {
+                name.push_str(".pll");
+            }
+            let p = scripts_dir(&ctx.settings).join(&name);
+            if p.exists() {
+                return Err(format!("{name} уже есть"));
+            }
+            let text = a.get("text").and_then(|v| v.as_str()).unwrap_or(NEW_SCRIPT);
+            std::fs::write(&p, text).map_err(|e| e.to_string())?;
+            Ok(json!({ "path": p.to_string_lossy(), "info": info(ctx) }))
+        }
+        "open_external" => {
+            let p = allowed(&ctx.settings, &s_arg(a, "path")?)?;
+            let line = a.get("line").and_then(|v| v.as_u64()).unwrap_or(1).max(1) as u32;
+            let id = a.get("editor").and_then(|v| v.as_str()).unwrap_or(&ctx.settings.editor).to_string();
+            let (exe, args, label) = editor_command(&id, &ctx.settings.editor_cmd, &p.to_string_lossy(), line)?;
+            Command::new(&exe).args(&args).env("PATH", tool_path()).spawn().map_err(|e| format!("{exe}: {e}"))?;
+            Ok(json!({ "editor": label }))
+        }
+        "reveal" => {
+            let p = PathBuf::from(s_arg(a, "path")?);
+            let mut c = if cfg!(target_os = "macos") {
+                let mut c = Command::new("open");
+                c.arg("-R").arg(&p);
+                c
+            } else if cfg!(windows) {
+                let mut c = Command::new("explorer");
+                c.arg(format!("/select,{}", p.display()));
+                c
+            } else {
+                let mut c = Command::new("xdg-open");
+                c.arg(p.parent().unwrap_or(&p));
+                c
+            };
+            c.spawn().map_err(|e| e.to_string())?;
+            Ok(json!({}))
+        }
+        "set_settings" => {
+            let mut cur = serde_json::to_value(&ctx.settings).map_err(|e| e.to_string())?;
+            if let (Some(obj), Some(patch)) = (cur.as_object_mut(), a.get("patch").and_then(|p| p.as_object())) {
+                for (k, v) in patch {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+            ctx.settings = serde_json::from_value(cur).map_err(|e| e.to_string())?;
+            ctx.save();
+            Ok(info(ctx))
+        }
+        "job_start" => {
+            let kind = s_arg(a, "kind")?;
+            if !["compile", "flash", "probe", "verify"].contains(&kind.as_str()) {
+                return Err("kind: compile | flash | probe | verify".into());
+            }
+            start_job(ctx, &kind)?;
+            Ok(json!(ctx.job.lock().unwrap().clone()))
+        }
+        "job_poll" => Ok(json!(ctx.job.lock().unwrap().clone())),
+        "open_pill" => Ok(json!({ "dir": open_pill()? })),
+        other => Err(format!("неизвестная команда code_{other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_command_lines() {
+        let (exe, args, _) = editor_command("custom", r#""/Apps/My Ed/ed" --line {line} {file}"#, "/a/b c.pll", 3).unwrap();
+        assert_eq!(exe, "/Apps/My Ed/ed");
+        assert_eq!(args, vec!["--line", "3", "/a/b c.pll"]);
+        let (exe, args, _) = editor_command("custom", "cursor", "/x.pll", 1).unwrap();
+        assert_eq!((exe.as_str(), args), ("cursor", vec!["-g".to_string(), "/x.pll:1".into()]));
+        assert!(editor_command("custom", " ", "/x", 1).is_err());
+    }
+
+    #[test]
+    fn only_studio_folders_are_reachable() {
+        let s = CodeSettings { scripts_dir: std::env::temp_dir().join("pll-code-test").to_string_lossy().into(), ..Default::default() };
+        let _ = std::fs::create_dir_all(scripts_dir(&s));
+        let ok = scripts_dir(&s).join("a.pll");
+        assert!(allowed(&s, &ok.to_string_lossy()).is_ok());
+        assert!(allowed(&s, &scripts_dir(&s).join("a.sh").to_string_lossy()).is_err());
+        assert!(allowed(&s, "/etc/hosts").is_err());
+        assert!(allowed(&s, &scripts_dir(&s).join("../x.pll").to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn examples_pass_the_check_and_the_sketch_has_a_version() {
+        for (name, text) in EXAMPLES {
+            assert!(pll_core::script::lint(text).is_empty(), "{name}");
+        }
+        assert_eq!(sketch_version(&sketch_dir()).as_deref(), Some("1.0"));
+    }
+}

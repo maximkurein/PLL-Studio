@@ -29,7 +29,7 @@ function Wiring() {
         SPI-мост 3.3 В
       </text>
       <text x={425} y={60} textAnchor="middle" fontSize={10} fill="var(--muted)">
-        Nucleo / RP2040 / Arduino
+        Black Pill STM32F411
       </text>
       {pins.map(([a, b, c], i) => {
         const y = 82 + i * 25;
@@ -265,7 +265,7 @@ export function HardwareView() {
             {`?            → PLLBRIDGE <версия>\nX 0032000A   → OK <MISO>        32-битный SPI-кадр (MSB first, mode 0)\nCE 0|1       → OK               вывод CE\nMUTE 0|1     → OK               уровень вывода MUTE (0 — заглушить)\nLD           → OK 0|1           чтение вывода LD\nSPI 1000000  → OK               частота SCLK, Гц (≤ 20 МГц)`}
           </div>
           <p className="text-[12px] text-muted">
-            Готовый скетч: <span className="kbd">firmware/spi_bridge/spi_bridge.ino</span> (Arduino IDE / PlatformIO, платы с логикой 3.3 В). Опорная частота для симулятора: {fmtF(snap.settings.ref_hz, 3)}.
+            Прошивка моста: <span className="kbd">firmware/blackpill_bridge</span> (Black Pill STM32F411, сборка и прошивка — «Правка кода»). Опорная частота для симулятора: {fmtF(snap.settings.ref_hz, 3)}.
           </p>
         </Card>
       </div>

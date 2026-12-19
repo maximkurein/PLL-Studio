@@ -66,7 +66,7 @@ impl Link for VirtualChip {
     }
 }
 
-/// Text protocol over a USB-CDC serial port (see firmware/spi_bridge):
+/// Text protocol over a serial port (see firmware/blackpill_bridge):
 ///   `?`            → `PLLBRIDGE <version> <board>`
 ///   `X hhhhhhhh`   → `OK hhhhhhhh`   (32-bit full-duplex frame)
 ///   `CE 0|1`, `MUTE 0|1` (pin level) → `OK`
@@ -105,7 +105,7 @@ impl SerialBridge {
         }
         if !ok {
             return Err(Error::Link(format!(
-                "{}: нет ответа PLLBRIDGE — прошейте firmware/spi_bridge и проверьте скорость порта",
+                "{}: нет ответа PLLBRIDGE — прошейте мост Black Pill («Правка кода» → «⚡ Собрать и прошить») и проверьте порт USB-UART",
                 path
             )));
         }
@@ -237,7 +237,7 @@ fn vendor_hint(vid: u16, pid: u16) -> (Option<&'static str>, bool) {
         (0x0451, _) => (Some("Texas Instruments — USB-контроллер"), true),
         (0x1FC9, _) => (Some("NXP — USB-контроллер"), true),
         (0x0483, 0x3748) | (0x0483, 0x374B) | (0x0483, 0x374E) | (0x0483, 0x374F) | (0x0483, 0x3752) | (0x0483, 0x3753) => {
-            (Some("ST-LINK — можно использовать Nucleo как SPI-мост (firmware/spi_bridge)"), false)
+            (Some("ST-LINK — программатор моста Black Pill (SWD); порт моста — USB-UART адаптер"), false)
         }
         (0x0483, _) => (Some("STMicroelectronics — USB-устройство"), false),
         (0x2E8A, _) => (Some("Raspberry Pi RP2040/RP2350 — подходит как SPI-мост"), false),

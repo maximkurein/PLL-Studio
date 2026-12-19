@@ -1,0 +1,14 @@
+# Прыжки частоты: каждый шаг — запись R0, калибровка ГУН и захват.
+rf on
+freq 2200 MHz
+wait 10 ms
+expect lock
+freq 3300 MHz
+wait 10 ms
+expect lock
+freq 4400 MHz
+wait 10 ms
+expect lock
+freq 2450 MHz
+wait 10 ms
+expect lock

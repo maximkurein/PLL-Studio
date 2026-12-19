@@ -22,7 +22,7 @@
 └────────────────────────────────────────┬──────────────────────────────────────┘
                               trait Link │
                    ┌─────────────────────┴─────────────────────┐
-             VirtualChip (sim.rs)                SerialBridge → firmware/spi_bridge → 8V97051
+             VirtualChip (sim.rs)                SerialBridge → firmware/blackpill_bridge → 8V97051
 ```
 
 ## pll-core

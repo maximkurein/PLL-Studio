@@ -40,6 +40,9 @@ pub struct Settings {
     /// Oscilloscope used to check RF_OUTA: −3 dB bandwidth and the inline attenuator.
     pub scope_bw_hz: f64,
     pub scope_atten_db: f64,
+    /// Measured error of the reference oscillator, ppm (screen «Регулировка»).
+    /// Every frequency is computed from `ref_hz · (1 + ref_ppm·10⁻⁶)`.
+    pub ref_ppm: f64,
 }
 
 impl Default for Settings {
@@ -60,6 +63,7 @@ impl Default for Settings {
             gen_presets: vec![],
             scope_bw_hz: 600e6,
             scope_atten_db: 0.0,
+            ref_ppm: 0.0,
         }
     }
 }
@@ -83,22 +87,24 @@ struct Persist {
     settings: Settings,
     regs: Vec<u32>,
     auto_apply: bool,
+    passport: crate::adjust::Passport,
 }
 
 pub struct Engine {
-    regs: Words,
-    dev_regs: Option<Words>,
-    settings: Settings,
-    link: Box<dyn Link>,
-    auto_apply: bool,
+    pub(crate) regs: Words,
+    pub(crate) dev_regs: Option<Words>,
+    pub(crate) settings: Settings,
+    pub(crate) link: Box<dyn Link>,
+    pub(crate) auto_apply: bool,
     ce: bool,
     muted: bool,
     log: VecDeque<Txn>,
     next_id: u64,
     t0: Instant,
     cfg_path: Option<PathBuf>,
-    readback: Option<(Words, [bool; NUM_REGS], [bool; NUM_REGS])>,
+    pub(crate) readback: Option<(Words, [bool; NUM_REGS], [bool; NUM_REGS])>,
     link_error: Option<String>,
+    pub(crate) passport: crate::adjust::Passport,
 }
 
 fn arg<T: for<'de> Deserialize<'de>>(v: &Value, key: &str) -> Result<T> {
@@ -127,6 +133,7 @@ impl Engine {
             }
         }
         let settings = p.settings;
+        let passport = p.passport;
         let sim = VirtualChip::new(Self::env_of(&settings));
         let mut e = Engine {
             regs,
@@ -142,6 +149,7 @@ impl Engine {
             cfg_path,
             readback: None,
             link_error: None,
+            passport,
         };
         e.note(&format!("{}: подключён виртуальный 8V97051 (симулятор)", crate::about::title()));
         if e.auto_apply {
@@ -155,9 +163,31 @@ impl Engine {
         std::array::from_fn(|r| regs::sanitize(r, d[r]))
     }
 
-    fn env_of(s: &Settings) -> SimEnv {
+    /// Reference frequency the chip really gets: nominal corrected by the measured ppm.
+    pub fn ref_eff_of(s: &Settings) -> f64 {
+        s.ref_hz * (1.0 + s.ref_ppm * 1e-6)
+    }
+
+    pub(crate) fn ref_eff(&self) -> f64 {
+        Self::ref_eff_of(&self.settings)
+    }
+
+    /// A throw-away engine on the virtual chip with this configuration (script check).
+    pub fn sandbox(&self) -> Engine {
+        let mut e = Engine::new(None);
+        e.settings = self.settings.clone();
+        e.passport = self.passport.clone();
+        e.push_env();
+        e.regs = self.regs;
+        e.auto_apply = false;
+        let _ = e.write_all();
+        e.log.clear();
+        e
+    }
+
+    pub(crate) fn env_of(s: &Settings) -> SimEnv {
         SimEnv {
-            f_ref: s.ref_hz,
+            f_ref: Self::ref_eff_of(s),
             rcp_ohm: s.rcp_ohm,
             kvco_hz_v: s.kvco_hz_v,
             lf: s.loop_filter.clone(),
@@ -165,16 +195,21 @@ impl Engine {
         }
     }
 
-    fn push_env(&mut self) {
+    pub(crate) fn push_env(&mut self) {
         let env = Self::env_of(&self.settings);
         if let Some(sim) = self.link.as_sim() {
             sim.set_env(env);
         }
     }
 
-    fn persist(&self) {
+    pub(crate) fn persist(&self) {
         if let Some(path) = &self.cfg_path {
-            let p = Persist { settings: self.settings.clone(), regs: self.regs.to_vec(), auto_apply: self.auto_apply };
+            let p = Persist {
+                settings: self.settings.clone(),
+                regs: self.regs.to_vec(),
+                auto_apply: self.auto_apply,
+                passport: self.passport.clone(),
+            };
             if let Some(dir) = path.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
@@ -194,7 +229,7 @@ impl Engine {
         }
     }
 
-    fn note(&mut self, msg: impl Into<String>) {
+    pub(crate) fn note(&mut self, msg: impl Into<String>) {
         self.push_log(Txn {
             id: 0,
             t_ms: 0.0,
@@ -252,7 +287,7 @@ impl Engine {
         res
     }
 
-    fn config_word(&self, r: usize) -> u32 {
+    pub(crate) fn config_word(&self, r: usize) -> u32 {
         let mut w = regs::sanitize(r, self.regs[r]);
         if r == 7 {
             w &= !(1 << 3);
@@ -313,7 +348,7 @@ impl Engine {
         Ok(written)
     }
 
-    fn after_change(&mut self) -> Result<()> {
+    pub(crate) fn after_change(&mut self) -> Result<()> {
         self.persist();
         if self.auto_apply {
             self.apply()?;
@@ -377,10 +412,10 @@ impl Engine {
     // ───────────── derived data ─────────────
 
     pub fn derived(&self) -> Derived {
-        plan::derive(&self.regs, self.settings.ref_hz, self.settings.rcp_ohm)
+        plan::derive(&self.regs, self.ref_eff(), self.settings.rcp_ohm)
     }
 
-    fn loop_params(&self, d: &Derived) -> LoopParams {
+    pub(crate) fn loop_params(&self, d: &Derived) -> LoopParams {
         LoopParams {
             icp_a: regs::icp_amps(regs::get(&self.regs, "ICP"), self.settings.rcp_ohm),
             kvco_hz_v: self.settings.kvco_hz_v,
@@ -391,7 +426,7 @@ impl Engine {
 
     /// Plans `hz` on the current reference path (doubler, R, ÷2 kept so the
     /// loop filter stays valid) and writes the solution into `regs`.
-    fn tune_regs(&mut self, hz: f64, step: Option<f64>) -> Result<plan::Candidate> {
+    pub(crate) fn tune_regs(&mut self, hz: f64, step: Option<f64>) -> Result<plan::Candidate> {
         let (lo, hi) = generator::range();
         if !(lo * (1.0 - 1e-9)..=hi * (1.0 + 1e-9)).contains(&hz) {
             return Err(Error::Invalid(format!("частота вне диапазона RF_OUTA {:.3}…{:.0} МГц", lo / 1e6, hi / 1e6)));
@@ -401,7 +436,7 @@ impl Engine {
         let la = loopfilter::analyze(&self.settings.loop_filter, &lp);
         let req = PlanRequest {
             target_hz: hz,
-            ref_hz: self.settings.ref_hz,
+            ref_hz: self.ref_eff(),
             channel_step_hz: step,
             doubler: if d0.doubler { plan::Tri::On } else { plan::Tri::Off },
             div2: if d0.div2 { plan::Tri::On } else { plan::Tri::Off },
@@ -422,7 +457,7 @@ impl Engine {
         Ok(c)
     }
 
-    fn sim_status(&mut self) -> Option<crate::sim::SimStatus> {
+    pub(crate) fn sim_status(&mut self) -> Option<crate::sim::SimStatus> {
         self.link.as_sim().map(|s| s.poll())
     }
 
@@ -628,7 +663,7 @@ impl Engine {
             "plan" => {
                 let mut req: PlanRequest = serde_json::from_value(a.clone())?;
                 if req.ref_hz <= 0.0 {
-                    req.ref_hz = self.settings.ref_hz;
+                    req.ref_hz = self.ref_eff();
                 }
                 Ok(serde_json::to_value(plan::plan(&req))?)
             }
@@ -856,6 +891,22 @@ impl Engine {
                 self.note(format!("Импортировано слов: {}", n));
                 self.after_change()?;
                 Ok(self.snapshot())
+            }
+            "script_check" => {
+                let text: String = arg(a, "text")?;
+                let mut sb = self.sandbox();
+                Ok(serde_json::to_value(crate::script::run(&mut sb, &text, true))?)
+            }
+            "script_run" => {
+                let text: String = arg(a, "text")?;
+                let rep = crate::script::run(self, &text, false);
+                self.persist();
+                Ok(json!({ "report": rep, "state": self.snapshot() }))
+            }
+            "script_help" => Ok(json!({ "text": crate::script::HELP })),
+            c if c.starts_with("adjust_") => {
+                let v = crate::adjust::handle(self, c, a)?;
+                Ok(json!({ "data": v, "state": self.snapshot() }))
             }
             other => Err(Error::UnknownCommand(other.to_string())),
         }

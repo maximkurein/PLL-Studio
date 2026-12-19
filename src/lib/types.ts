@@ -137,6 +137,7 @@ export interface Settings {
   gen_presets: GenPreset[];
   scope_bw_hz: number;
   scope_atten_db: number;
+  ref_ppm: number;
 }
 
 export interface LinkInfo {
@@ -345,4 +346,125 @@ export interface UsbDev {
   likely_bridge: boolean;
 }
 
-export type ViewId = "gen" | "arch" | "board" | "planner" | "registers" | "loop" | "noise" | "lab" | "hardware" | "learn" | "about";
+export type ViewId = "gen" | "code" | "adjust" | "arch" | "board" | "planner" | "registers" | "loop" | "noise" | "lab" | "hardware" | "learn" | "about";
+
+// ───────────── «Правка кода» ─────────────
+
+export interface ScriptStep {
+  line: number;
+  text: string;
+  ok: boolean;
+  msg: string;
+}
+
+export interface ScriptReport {
+  ok: boolean;
+  dry: boolean;
+  link: string;
+  errors: ScriptStep[];
+  steps: ScriptStep[];
+  writes: number;
+  elapsed_ms: number;
+  f_out_a: number;
+}
+
+export interface CodeFile {
+  name: string;
+  path: string;
+  mtime_ms: number | null;
+  size: number;
+}
+
+export interface CodeProject {
+  id: "scripts" | "bridge";
+  title: string;
+  hint: string;
+  dir: string;
+  files: CodeFile[];
+}
+
+export interface CodeSettings {
+  editor: string;
+  editor_cmd: string;
+  autobuild: boolean;
+  port: string;
+  scripts_dir: string;
+}
+
+export interface CodeInfo {
+  settings: CodeSettings;
+  projects: CodeProject[];
+  editors: { id: string; label: string; found: boolean }[];
+  tools: { name: string; path: string | null }[];
+  sketch_version: string | null;
+  elf: string | null;
+  pill_studio: boolean;
+}
+
+export interface CodeJob {
+  kind: string;
+  running: boolean;
+  ok: boolean | null;
+  lines: string[];
+  ident: string | null;
+}
+
+// ───────────── «Регулировка» ─────────────
+
+export interface RefPoint {
+  date: string;
+  expected_hz: number;
+  measured_hz: number;
+  ppm: number;
+}
+
+export interface SurveyPoint {
+  hz: number;
+  locked: boolean | null;
+  vtune: number | null;
+  vco_core: number | null;
+  lock_us: number | null;
+  note: string;
+}
+
+export interface LevelPoint {
+  hz: number;
+  set_dbm: number;
+  measured_dbm: number;
+}
+
+export interface Passport {
+  board: string;
+  serial: string;
+  notes: string;
+  date: string;
+  ref_ppm: number;
+  ref_points: RefPoint[];
+  icp: number | null;
+  survey_date: string;
+  survey: SurveyPoint[];
+  levels: LevelPoint[];
+}
+
+export interface IcpRow {
+  code: number;
+  icp_ma: number;
+  fc_hz: number;
+  pm_deg: number;
+  stable: boolean;
+}
+
+export interface AdjustInfo {
+  passport: Passport;
+  ref_hz: number;
+  ref_ppm: number;
+  ref_eff: number;
+  f_out_a: number;
+  icp: number;
+  icp_rows: IcpRow[];
+  icp_rec: number | null;
+  level_offset_db: number | null;
+  survey_points: number[];
+  readback: boolean;
+  sim: boolean;
+}
