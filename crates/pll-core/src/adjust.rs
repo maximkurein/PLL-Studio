@@ -85,7 +85,8 @@ pub fn ppm_from_measurement(ref_nom: f64, ref_eff: f64, expected: f64, measured:
             (ratio - 1.0) * 1e6
         )));
     }
-    Ok((ref_eff * ratio / ref_nom - 1.0) * 1e6)
+    // 0.0001 ppm is far below any counter; rounding keeps the UI free of float noise.
+    Ok((((ref_eff * ratio / ref_nom - 1.0) * 1e6) * 1e4).round() / 1e4)
 }
 
 #[derive(Serialize, Clone, Debug)]

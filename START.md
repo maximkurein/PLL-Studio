@@ -61,8 +61,10 @@ expect freq 2450 MHz ± 1 kHz
 
 ## 4. Мост Black Pill: сборка, прошивка, Pill Studio
 
-1. Подключите ST-Link к SWD Black Pill и USB-UART адаптер к PA9/PA10. Выводы к EVB — в
-   [docs/SPI_BRIDGE_ru.md](docs/SPI_BRIDGE_ru.md#подключение).
+1. Соедините платы по схеме: кнопка **«Схема соединения»** на «Правке кода» или «Регулировке»
+   (или раздел «Подключение»). Там Black Pill с выводами по разводке, провода к EVB, USB-UART
+   и ST-Link, таблица и порядок подключения. Ту же схему показывает Pill Studio на «Обзоре».
+   Данные — `firmware/blackpill_bridge/wiring.json`.
 2. «Правка кода» → «Настройки» → **Порт моста** — порт USB-UART адаптера.
 3. Откройте `Core/Src/main.c` и нажмите **⚡ Собрать и прошить**: `make`, `make flash` (OpenOCD:
    запись, сверка flash, сброс) и вопрос `?` мосту. Ответ `PLLBRIDGE 1.0 blackpill-f411` той же

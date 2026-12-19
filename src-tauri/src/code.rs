@@ -28,10 +28,12 @@ const EXAMPLES: [(&str, &str); 3] = [
     ("02_readback.pll", include_str!("../../scripts/02_readback.pll")),
     ("03_hop.pll", include_str!("../../scripts/03_hop.pll")),
 ];
-const BRIDGE: [(&str, &str); 5] = [
+const BRIDGE: [(&str, &str); 6] = [
     ("Core/Src/main.c", include_str!("../../firmware/blackpill_bridge/Core/Src/main.c")),
     ("Core/Src/startup.c", include_str!("../../firmware/blackpill_bridge/Core/Src/startup.c")),
     ("Makefile", include_str!("../../firmware/blackpill_bridge/Makefile")),
+    // Wiring for Pill Studio's «Соединение плат» (PLL Studio draws the same file).
+    ("wiring.json", include_str!("../../firmware/blackpill_bridge/wiring.json")),
     ("STM32F411CEUX_FLASH.ld", include_str!("../../firmware/blackpill_bridge/STM32F411CEUX_FLASH.ld")),
     (".gitignore", "build/\n"),
 ];

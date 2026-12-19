@@ -5,6 +5,7 @@ import { codeCall, isTauri, localStamp, openTextFile, saveTextFile } from "../li
 import { fmtF, parseFreq } from "../lib/format";
 import type { AdjustInfo } from "../lib/types";
 import { Badge, Button, Card, Hint, NumField, PageHeader, Row, cx } from "../components/ui";
+import { BridgeWiring } from "../components/BridgeWiring";
 
 const inp = "h-8 rounded-lg bg-panel2 border border-line px-2 text-[12.5px] outline-none focus:border-accent num";
 
@@ -16,6 +17,7 @@ export function AdjustView() {
   const [meas, setMeas] = useState("");
   const [preview, setPreview] = useState<{ ppm: number; delta_ppm: number; expected_hz: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [wiring, setWiring] = useState(false);
   const [lvl, setLvl] = useState({ meas: "" });
   const [info, setInfo] = useState({ board: "", serial: "", notes: "" });
 
@@ -83,6 +85,9 @@ export function AdjustView() {
         subtitle="Настройка конкретной платы по приборам: поправка опорного генератора по частотомеру, ток накачки под фильтр петли, захват по диапазону и уровень выхода. Итог хранится паспортом платы."
         actions={
           <>
+            <Button size="sm" variant={wiring ? "primary" : "outline"} onClick={() => setWiring(!wiring)} title="Black Pill ↔ EVB, USB-UART, ST-Link">
+              Схема соединения
+            </Button>
             {isTauri && (
               <Button
                 size="sm"
@@ -117,6 +122,11 @@ export function AdjustView() {
           </>
         }
       />
+      {wiring && (
+        <Card title="Как соединить платы" subtitle="Black Pill — мост SPI к EVB; USB-UART — связь с PLL Studio; ST-Link — прошивка и отладка в Pill Studio">
+          <BridgeWiring compact />
+        </Card>
+      )}
 
       <Hint>
         Подключение: <b>{linkName}</b>. На симуляторе шаги можно отрепетировать; на плате частотомер и анализатор подключайте к RF_OUTA через аттенюатор.

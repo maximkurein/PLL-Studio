@@ -3,53 +3,10 @@ import { Cable, Cpu, Plug, RefreshCw, ScanSearch, Usb, Zap } from "lucide-react"
 import { useStore } from "../lib/store";
 import { fmtF } from "../lib/format";
 import type { EvbUsbDevice, PortInfo, UsbDev } from "../lib/types";
+import { BridgeWiring } from "../components/BridgeWiring";
 import { Badge, Button, Card, FreqField, Hint, Led, NumField, PageHeader, Row, Segmented, Select, Slider } from "../components/ui";
 
 const hex4 = (v: number) => v.toString(16).toUpperCase().padStart(4, "0");
-
-function Wiring() {
-  const pins: [string, string, string][] = [
-    ["SCLK", "SCK", "var(--ctl)"],
-    ["SDI", "MOSI", "var(--ctl)"],
-    ["nCS", "D10 (NCS)", "var(--ctl)"],
-    ["MUX_OUT", "MISO", "var(--dig)"],
-    ["CE", "D9", "var(--ok)"],
-    ["MUTE", "D8", "var(--warn)"],
-    ["LD", "D7", "var(--dig)"],
-    ["GND", "GND", "var(--muted)"],
-  ];
-  return (
-    <svg viewBox="0 0 520 300" className="w-full h-auto">
-      <rect x={20} y={20} width={150} height={260} rx={12} fill="var(--panel-2)" stroke="var(--line-2)" />
-      <text x={95} y={44} textAnchor="middle" fontSize={12} fontWeight={600} fill="var(--fg)">
-        Плата 8V97051 EVB
-      </text>
-      <rect x={350} y={20} width={150} height={260} rx={12} fill="var(--panel-2)" stroke="var(--accent)" strokeOpacity={0.6} />
-      <text x={425} y={44} textAnchor="middle" fontSize={12} fontWeight={600} fill="var(--fg)">
-        SPI-мост 3.3 В
-      </text>
-      <text x={425} y={60} textAnchor="middle" fontSize={10} fill="var(--muted)">
-        Black Pill STM32F411
-      </text>
-      {pins.map(([a, b, c], i) => {
-        const y = 82 + i * 25;
-        return (
-          <g key={a}>
-            <circle cx={170} cy={y} r={4} fill={c} />
-            <circle cx={350} cy={y} r={4} fill={c} />
-            <path d={`M174 ${y} C 260 ${y}, 260 ${y}, 346 ${y}`} stroke={c} strokeWidth={1.8} fill="none" />
-            <text x={160} y={y + 4} textAnchor="end" fontSize={11} fill="var(--fg-2)" fontFamily="var(--font-mono)">
-              {a}
-            </text>
-            <text x={360} y={y + 4} fontSize={11} fill="var(--fg-2)" fontFamily="var(--font-mono)">
-              {b}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
 
 export function HardwareView() {
   const snap = useStore((s) => s.snap)!;
@@ -239,8 +196,8 @@ export function HardwareView() {
           </Hint>
         </Card>
 
-        <Card title="Схема подключения внешнего моста" icon={<Cable size={15} />} subtitle="Логика кристалла 1.8 В, входы толерантны к 3.3 В. Только 3.3-вольтовые платы!">
-          <Wiring />
+        <Card title="Схема подключения моста Black Pill" icon={<Cable size={15} />} subtitle="Black Pill STM32F411 ↔ EVB, USB-UART и ST-Link. Входы SPI кристалла 1.8 В, толерантны к 3.3 В">
+          <BridgeWiring />
           <Hint tone="warn">
             Перед подключением внешнего моста изолируйте выходы U4 SC18IS602 от SCLK, SDI и CSB — иначе два ведущих устройства будут бороться за шину. JP1/JP2 управляют MUTE/CE, JP3 — питанием; это не перемычки изоляции SPI. Способ изоляции проверьте по схеме вашей ревизии.
           </Hint>
@@ -262,7 +219,7 @@ export function HardwareView() {
 
         <Card title="Протокол SPI-моста" subtitle="Текстовые команды по последовательному порту, 115200 бод, конец строки \\n">
           <div className="formula selectable">
-            {`?            → PLLBRIDGE <версия>\nX 0032000A   → OK <MISO>        32-битный SPI-кадр (MSB first, mode 0)\nCE 0|1       → OK               вывод CE\nMUTE 0|1     → OK               уровень вывода MUTE (0 — заглушить)\nLD           → OK 0|1           чтение вывода LD\nSPI 1000000  → OK               частота SCLK, Гц (≤ 20 МГц)`}
+            {`?            → PLLBRIDGE <версия>\nX 0032000A   → OK <MISO>        32-битный SPI-кадр (MSB first, mode 0)\nCE 0|1       → OK               вывод CE\nMUTE 0|1     → OK               уровень вывода MUTE (0 — заглушить)\nLD           → OK 0|1           чтение вывода LD\nSPI 1000000  → OK               частота SCLK, Гц (16 МГц / 2ⁿ, до 8 МГц)`}
           </div>
           <p className="text-[12px] text-muted">
             Прошивка моста: <span className="kbd">firmware/blackpill_bridge</span> (Black Pill STM32F411, сборка и прошивка — «Правка кода»). Опорная частота для симулятора: {fmtF(snap.settings.ref_hz, 3)}.

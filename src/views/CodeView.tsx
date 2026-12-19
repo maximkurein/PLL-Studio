@@ -22,6 +22,7 @@ import { codeCall, copyText, isMac, isTauri, rpc } from "../lib/api";
 import { fmtF } from "../lib/format";
 import type { CodeFile, CodeInfo, CodeJob, CodeProject, PortInfo, ScriptReport } from "../lib/types";
 import { Badge, Button, Card, Hint, PageHeader, Select, Toggle, cx } from "../components/ui";
+import { BridgeWiring } from "../components/BridgeWiring";
 
 const WEB_KEY = "pll.script";
 const WEB_DEFAULT = "# Сценарий регистров 8V97051. ⌘/Ctrl+B — проверить, ⌘/Ctrl+Enter — выполнить.\nfreq 2450 MHz\nlevel 5\nrf on\nwait 20 ms\nexpect lock\n";
@@ -667,6 +668,7 @@ function JobCard({
   onSettings: () => void;
 }) {
   const box = useRef<HTMLPreElement>(null);
+  const [wiring, setWiring] = useState(false);
   useEffect(() => {
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [job?.lines.length]);
@@ -688,6 +690,9 @@ function JobCard({
           <Button size="sm" variant="ghost" icon={<Settings2 size={13} />} onClick={onSettings}>
             Порт
           </Button>
+          <Button size="sm" variant={wiring ? "primary" : "ghost"} onClick={() => setWiring(!wiring)} title="Как соединить Black Pill, EVB, USB-UART и ST-Link">
+            Схема соединения
+          </Button>
           {info?.pill_studio && (
             <Button size="sm" variant="outline" onClick={onPill} title="Отладка моста по SWD: регистры, g_bridge, сбои">
               Открыть в Pill Studio
@@ -706,9 +711,13 @@ function JobCard({
       )}
       <Hint>
         «⚡ Собрать и прошить»: <span className="kbd">make</span>, затем <span className="kbd">make flash</span> (OpenOCD через ST-Link: запись, сверка flash,
-        сброс) и вопрос «?» мосту по USB-UART — ответ PLLBRIDGE с той же версией, что в исходнике. Выводы: PA5 SCLK, PA7 SDI, PA4 nCS, PA6 ← MUX_OUT, PB0 CE,
-        PB1 MUTE, PB10 LD, USART1 PA9/PA10 115200. MUX_OUT выдаёт 1.8 В — чтение регистров без преобразователя уровня может сбоить.
+        сброс) и вопрос «?» мосту по USB-UART — ответ PLLBRIDGE с той же версией, что в исходнике. Как соединить платы — кнопка «Схема соединения».
       </Hint>
+      {wiring && (
+        <div className="mt-3">
+          <BridgeWiring compact />
+        </div>
+      )}
       {job && (
         <pre ref={box} className="mt-3 max-h-[260px] overflow-auto rounded-lg border border-line bg-panel2 p-3 text-[11.5px] font-mono leading-relaxed whitespace-pre-wrap">
           {job.lines.join("\n")}
