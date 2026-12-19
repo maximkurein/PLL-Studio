@@ -196,7 +196,7 @@ export function HardwareView() {
           </Hint>
         </Card>
 
-        <Card title="Схема подключения моста Black Pill" icon={<Cable size={15} />} subtitle="Black Pill STM32F411 ↔ EVB, USB-UART и ST-Link. Входы SPI кристалла 1.8 В, толерантны к 3.3 В">
+        <Card title="Схема подключения SPI-моста" icon={<Cable size={15} />} subtitle="Плата моста ↔ EVB, USB-UART и ST-Link. Входы SPI кристалла 1.8 В, толерантны к 3.3 В">
           <BridgeWiring />
           <Hint tone="warn">
             Перед подключением внешнего моста изолируйте выходы U4 SC18IS602 от SCLK, SDI и CSB — иначе два ведущих устройства будут бороться за шину. JP1/JP2 управляют MUTE/CE, JP3 — питанием; это не перемычки изоляции SPI. Способ изоляции проверьте по схеме вашей ревизии.
@@ -222,7 +222,7 @@ export function HardwareView() {
             {`?            → PLLBRIDGE <версия>\nX 0032000A   → OK <MISO>        32-битный SPI-кадр (MSB first, mode 0)\nCE 0|1       → OK               вывод CE\nMUTE 0|1     → OK               уровень вывода MUTE (0 — заглушить)\nLD           → OK 0|1           чтение вывода LD\nSPI 1000000  → OK               частота SCLK, Гц (16 МГц / 2ⁿ, до 8 МГц)`}
           </div>
           <p className="text-[12px] text-muted">
-            Прошивка моста: <span className="kbd">firmware/blackpill_bridge</span> (Black Pill STM32F411, сборка и прошивка — «Правка кода»). Опорная частота для симулятора: {fmtF(snap.settings.ref_hz, 3)}.
+            Прошивка моста: <span className="kbd">firmware/bridge</span> — Black Pill STM32F411 или Blue Pill STM32F103, своя плата добавляется папкой (сборка и прошивка — «Правка кода»). Опорная частота для симулятора: {fmtF(snap.settings.ref_hz, 3)}.
           </p>
         </Card>
       </div>

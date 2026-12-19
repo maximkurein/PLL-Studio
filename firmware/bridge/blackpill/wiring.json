@@ -1,0 +1,229 @@
+{
+  "wiring": 1,
+  "title": "Мост SPI: Black Pill ↔ 8V9705x EVB",
+  "about": "Один файл для PLL Studio и Pill Studio: кто с кем соединён и что это за плата. Цвета проводов — рекомендация. Новая плата моста — своя папка с таким файлом (см. ../README.md).",
+  "mcu": {
+    "id": "blackpill",
+    "short": "Black Pill",
+    "name": "Black Pill STM32F411CEU6",
+    "chip": "STM32F411CEU6",
+    "usb": "USB-C",
+    "color": "#1d3a7a",
+    "spi_max": "8 МГц",
+    "note": "Разводка WeAct Black Pill v3 (USB-C сверху). Сверяйте по надписям на плате.",
+    "left": [
+      "B12",
+      "B13",
+      "B14",
+      "B15",
+      "A8",
+      "A9",
+      "A10",
+      "A11",
+      "A12",
+      "A15",
+      "B3",
+      "B4",
+      "B5",
+      "B6",
+      "B7",
+      "B8",
+      "B9",
+      "5V",
+      "GND",
+      "3V3"
+    ],
+    "right": [
+      "VB",
+      "C13",
+      "C14",
+      "C15",
+      "R",
+      "A0",
+      "A1",
+      "A2",
+      "A3",
+      "A4",
+      "A5",
+      "A6",
+      "A7",
+      "B0",
+      "B1",
+      "B2",
+      "B10",
+      "3V3",
+      "GND",
+      "5V"
+    ],
+    "swd": [
+      "3V3",
+      "DIO",
+      "CLK",
+      "GND"
+    ]
+  },
+  "boards": [
+    {
+      "id": "evb",
+      "name": "8V9705x EVB (8V97051)",
+      "side": "right",
+      "note": "SPI-линии кристалла (на «Плате EVB» точка «Линии SPI и MUX_OUT»), CE — сигнальный контакт JP2, MUTE — JP1, LD — сигнал светодиода LD. Конкретный контакт ищите по схеме вашей ревизии."
+    },
+    {
+      "id": "uart",
+      "name": "USB-UART 3.3 В",
+      "side": "left",
+      "note": "Порт моста в PLL Studio («Подключение» → последовательный мост, 115200)."
+    },
+    {
+      "id": "stlink",
+      "name": "ST-Link",
+      "side": "left",
+      "note": "Прошивка и отладка: «⚡ Собрать и прошить» в PLL Studio, SWD в Pill Studio."
+    }
+  ],
+  "wires": [
+    {
+      "pin": "A5",
+      "board": "evb",
+      "to": "SCLK (вывод 1)",
+      "signal": "SPI1_SCK",
+      "dir": "out",
+      "color": "#f5c542",
+      "note": "1 МГц, команда SPI до 8 МГц"
+    },
+    {
+      "pin": "A7",
+      "board": "evb",
+      "to": "SDI (вывод 2)",
+      "signal": "SPI1_MOSI",
+      "dir": "out",
+      "color": "#3b82f6"
+    },
+    {
+      "pin": "A4",
+      "board": "evb",
+      "to": "nCS (вывод 3)",
+      "signal": "nCS",
+      "dir": "out",
+      "color": "#22c55e",
+      "note": "защёлкивание по фронту"
+    },
+    {
+      "pin": "A6",
+      "board": "evb",
+      "to": "MUX_OUT (вывод 30)",
+      "signal": "SPI1_MISO",
+      "dir": "in",
+      "color": "#a855f7",
+      "note": "1.8 В: без преобразователя уровня чтение может сбоить"
+    },
+    {
+      "pin": "B0",
+      "board": "evb",
+      "to": "CE (вывод 4, JP2)",
+      "signal": "CE",
+      "dir": "out",
+      "color": "#f97316",
+      "note": "перемычку JP2 снять"
+    },
+    {
+      "pin": "B1",
+      "board": "evb",
+      "to": "MUTE (вывод 26, JP1)",
+      "signal": "MUTE",
+      "dir": "out",
+      "color": "#ec4899",
+      "note": "0 = выходы заглушены; перемычку JP1 снять"
+    },
+    {
+      "pin": "B10",
+      "board": "evb",
+      "to": "LD (вывод 25)",
+      "signal": "LD",
+      "dir": "in",
+      "color": "#14b8a6"
+    },
+    {
+      "pin": "GND",
+      "board": "evb",
+      "to": "GND",
+      "signal": "GND",
+      "dir": "gnd",
+      "color": "#6b7280",
+      "note": "общая земля обязательна"
+    },
+    {
+      "pin": "A9",
+      "board": "uart",
+      "to": "RX",
+      "signal": "USART1_TX",
+      "dir": "out",
+      "color": "#eab308"
+    },
+    {
+      "pin": "A10",
+      "board": "uart",
+      "to": "TX",
+      "signal": "USART1_RX",
+      "dir": "in",
+      "color": "#84cc16"
+    },
+    {
+      "pin": "GND",
+      "board": "uart",
+      "to": "GND",
+      "signal": "GND",
+      "dir": "gnd",
+      "color": "#6b7280"
+    },
+    {
+      "pin": "DIO",
+      "board": "stlink",
+      "to": "SWDIO",
+      "signal": "SWDIO",
+      "dir": "io",
+      "color": "#06b6d4"
+    },
+    {
+      "pin": "CLK",
+      "board": "stlink",
+      "to": "SWCLK",
+      "signal": "SWCLK",
+      "dir": "out",
+      "color": "#0ea5e9"
+    },
+    {
+      "pin": "GND",
+      "board": "stlink",
+      "to": "GND",
+      "signal": "GND",
+      "dir": "gnd",
+      "color": "#6b7280"
+    },
+    {
+      "pin": "3V3",
+      "board": "stlink",
+      "to": "3.3V",
+      "signal": "3V3",
+      "dir": "pwr",
+      "color": "#ef4444",
+      "note": "питание Black Pill от ST-Link, если USB-C не подключён"
+    }
+  ],
+  "steps": [
+    "Обесточьте обе платы.",
+    "Изолируйте штатный USB-мост EVB (U4 SC18IS602) от SCLK, SDI, nCS — см. SPI_BRIDGE_ru.md.",
+    "Снимите JP1 и JP2 на EVB: CE и MUTE ведёт Black Pill.",
+    "Соедините землю Black Pill и EVB первой.",
+    "Проложите SCLK, SDI, nCS, MUX_OUT, CE, MUTE, LD по таблице. 3.3 В между платами не соединяйте.",
+    "USB-UART: TX адаптера → A10, RX адаптера → A9, GND.",
+    "ST-Link к разъёму SWD Black Pill: 3V3, DIO, CLK, GND.",
+    "Включите EVB от её USB, Black Pill — от USB-C или ST-Link.",
+    "PLL Studio: «Правка кода» → «⚡ Собрать и прошить», затем «Подключение» → последовательный мост на порт USB-UART."
+  ],
+  "warnings": [
+    "MUX_OUT — 1.8 В; порог входа STM32 около 1.8 В. Для надёжного чтения регистров поставьте преобразователь 1.8 → 3.3 В.",
+    "Не соединяйте 3.3 В Black Pill и EVB: у каждой платы своё питание, общая только земля."
+  ]
+}

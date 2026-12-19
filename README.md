@@ -159,7 +159,7 @@ PLL Studio поддерживает три варианта подключени
 
 - **Симулятор** — по умолчанию, ничего подключать не нужно.
 - **Штатный USB EVB (экспериментально)** — FT2232 → I²C → SC18IS602 → SPI, без внешней платы. Поддержаны запись и readback, CE/MUTE остаются на JP2/JP1. [Подключение и USB-драйверы](docs/NATIVE_USB_ru.md).
-- **Последовательный SPI-мост на Black Pill** — STM32F411CEU6 с прошивкой [`firmware/blackpill_bridge`](firmware/blackpill_bridge/Core/Src/main.c) (C, make + OpenOCD). Собирается и прошивается из «Правки кода», отлаживается в Pill Studio. Схема и протокол — [SPI_BRIDGE_ru.md](docs/SPI_BRIDGE_ru.md).
+- **Последовательный SPI-мост на Black Pill или Blue Pill** — STM32F411CEU6 или STM32F103C8T6 с прошивкой [`firmware/bridge`](firmware/bridge/README.md) (C, make + OpenOCD; своя плата добавляется папкой). Собирается и прошивается из «Правки кода», отлаживается в Pill Studio. Схема и протокол — [SPI_BRIDGE_ru.md](docs/SPI_BRIDGE_ru.md).
 - **Сканер USB** — показывает дескрипторы; «Найти EVB» предлагает FT2232-кандидатов. Выбор платы выполняется пользователем.
 
 > [!WARNING]

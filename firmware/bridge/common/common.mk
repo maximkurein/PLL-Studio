@@ -1,32 +1,35 @@
-# PLL Studio — SPI bridge on the Black Pill (STM32F411CEU6), bare metal.
+# PLL Studio — SPI bridge: build rules shared by every board.
+# A board Makefile sets BOARD_MCU, LDSCRIPT and OCD_CFG, then includes this file.
 #   make            build/pll_bridge.elf, .bin, .hex
 #   make flash      ST-Link + OpenOCD: program, verify, reset
-#   make probe      ST-Link sees the chip (IDCODE)
+#   make probe      ST-Link sees the chip
 #   make clean
 TARGET  := pll_bridge
 BUILD   := build
+COMMON  := ../common
 PREFIX  ?= arm-none-eabi-
 CC      := $(PREFIX)gcc
 OBJCOPY := $(PREFIX)objcopy
 SIZE    := $(PREFIX)size
 OPENOCD ?= openocd
-OCD_CFG := -f interface/stlink.cfg -f target/stm32f4x.cfg
 
-MCU     := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
-CFLAGS  := $(MCU) -Os -g3 -std=c11 -Wall -Wextra -ffunction-sections -fdata-sections -ffreestanding
-LDFLAGS := $(MCU) -T STM32F411CEUX_FLASH.ld -nostartfiles --specs=nano.specs -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
+CFLAGS  := $(BOARD_MCU) -Os -g3 -std=c11 -Wall -Wextra -ffunction-sections -fdata-sections -ffreestanding -I$(COMMON)
+LDFLAGS := $(BOARD_MCU) -T $(LDSCRIPT) -nostartfiles --specs=nano.specs -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
 
-SRC := Core/Src/main.c Core/Src/startup.c
-OBJ := $(SRC:%.c=$(BUILD)/%.o)
+OBJ := $(BUILD)/board.o $(BUILD)/bridge.o $(BUILD)/startup.o
 
 all: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).bin $(BUILD)/$(TARGET).hex
 	@$(SIZE) $(BUILD)/$(TARGET).elf
 
-$(BUILD)/%.o: %.c
-	@mkdir -p $(dir $@)
+$(BUILD)/board.o: Core/Src/board.c $(COMMON)/board.h
+	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/$(TARGET).elf: $(OBJ) STM32F411CEUX_FLASH.ld
+$(BUILD)/%.o: $(COMMON)/%.c $(COMMON)/board.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD)/$(TARGET).elf: $(OBJ) $(LDSCRIPT)
 	$(CC) $(OBJ) $(LDFLAGS) -o $@
 
 $(BUILD)/%.bin: $(BUILD)/%.elf

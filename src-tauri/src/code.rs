@@ -1,11 +1,14 @@
 //! «Правка кода» (desktop only): files of two projects edited in the studio or in
-//! an outside editor, the Black Pill bridge built with make and flashed with OpenOCD.
+//! an outside editor, the SPI bridge built with make and flashed with OpenOCD.
 //!
 //! - «Сценарии» — register scripts `.pll` (see `pll_core::script`), in
 //!   `~/Documents/PLL Studio/scripts`, seeded with the examples from `scripts/`.
-//! - «Мост Black Pill» — `firmware/blackpill_bridge` (C, bare metal, STM32F411CEU6)
-//!   from the repository, or a copy in `~/Documents/PLL Studio/blackpill_bridge`
-//!   when the studio runs elsewhere. Built with `make` (arm-none-eabi-gcc), flashed
+//! - «Мост …» — `firmware/bridge/<board>` (C, bare metal): `common/` holds the
+//!   protocol, each board folder (blackpill, bluepill, any added later) its
+//!   `Core/Src/board.c`, Makefile, linker script and `wiring.json`. A folder with a
+//!   Makefile and a wiring.json is a board; the selected one is in the settings.
+//!   From the repository, or a copy in `~/Documents/PLL Studio/bridge` when the
+//!   studio runs elsewhere. Built with `make` (arm-none-eabi-gcc), flashed
 //!   with `make flash` (ST-Link + OpenOCD, program verify reset), then the bridge
 //!   is asked «?» over its serial port. The same folder opens in Pill Studio
 //!   (`--project`) for SWD debugging.
@@ -28,14 +31,25 @@ const EXAMPLES: [(&str, &str); 3] = [
     ("02_readback.pll", include_str!("../../scripts/02_readback.pll")),
     ("03_hop.pll", include_str!("../../scripts/03_hop.pll")),
 ];
-const BRIDGE: [(&str, &str); 6] = [
-    ("Core/Src/main.c", include_str!("../../firmware/blackpill_bridge/Core/Src/main.c")),
-    ("Core/Src/startup.c", include_str!("../../firmware/blackpill_bridge/Core/Src/startup.c")),
-    ("Makefile", include_str!("../../firmware/blackpill_bridge/Makefile")),
-    // Wiring for Pill Studio's «Соединение плат» (PLL Studio draws the same file).
-    ("wiring.json", include_str!("../../firmware/blackpill_bridge/wiring.json")),
-    ("STM32F411CEUX_FLASH.ld", include_str!("../../firmware/blackpill_bridge/STM32F411CEUX_FLASH.ld")),
-    (".gitignore", "build/\n"),
+/// Bridge firmware shipped with the app, relative to the bridge root; written to
+/// `~/Documents/PLL Studio/bridge` when there is no repository. A new board folder
+/// in the repository is found without being listed here.
+const BRIDGE: [(&str, &str); 15] = [
+    ("README.md", include_str!("../../firmware/bridge/README.md")),
+    ("common/bridge.c", include_str!("../../firmware/bridge/common/bridge.c")),
+    ("common/board.h", include_str!("../../firmware/bridge/common/board.h")),
+    ("common/startup.c", include_str!("../../firmware/bridge/common/startup.c")),
+    ("common/common.mk", include_str!("../../firmware/bridge/common/common.mk")),
+    ("blackpill/Core/Src/board.c", include_str!("../../firmware/bridge/blackpill/Core/Src/board.c")),
+    ("blackpill/Makefile", include_str!("../../firmware/bridge/blackpill/Makefile")),
+    ("blackpill/wiring.json", include_str!("../../firmware/bridge/blackpill/wiring.json")),
+    ("blackpill/STM32F411CEUX_FLASH.ld", include_str!("../../firmware/bridge/blackpill/STM32F411CEUX_FLASH.ld")),
+    ("blackpill/.gitignore", "build/\n"),
+    ("bluepill/Core/Src/board.c", include_str!("../../firmware/bridge/bluepill/Core/Src/board.c")),
+    ("bluepill/Makefile", include_str!("../../firmware/bridge/bluepill/Makefile")),
+    ("bluepill/wiring.json", include_str!("../../firmware/bridge/bluepill/wiring.json")),
+    ("bluepill/STM32F103C8TX_FLASH.ld", include_str!("../../firmware/bridge/bluepill/STM32F103C8TX_FLASH.ld")),
+    ("bluepill/.gitignore", "build/\n"),
 ];
 pub const BRIDGE_ELF: &str = "build/pll_bridge.elf";
 const NEW_SCRIPT: &str = "# Новый сценарий. Справка — кнопка «?» над редактором.\nfreq 2450 MHz\nrf on\nwait 20 ms\nexpect lock\n";
@@ -55,6 +69,8 @@ pub struct CodeSettings {
     pub port: String,
     /// own scripts folder; empty — ~/Documents/PLL Studio/scripts
     pub scripts_dir: String,
+    /// bridge board: folder name under firmware/bridge (blackpill, bluepill, …)
+    pub board: String,
 }
 
 impl Default for CodeSettings {
@@ -65,6 +81,7 @@ impl Default for CodeSettings {
             autobuild: true,
             port: String::new(),
             scripts_dir: String::new(),
+            board: "blackpill".into(),
         }
     }
 }
@@ -130,17 +147,61 @@ fn scripts_dir(s: &CodeSettings) -> PathBuf {
     }
 }
 
-/// The bridge firmware folder: the repository's own when present, else a copy in Documents.
-pub fn sketch_dir() -> PathBuf {
+/// The bridge firmware root: the repository's own when present, else a copy in Documents.
+pub fn bridge_root() -> PathBuf {
     let cands = [
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../firmware/blackpill_bridge"),
-        home().join("Project/PLL-Studio/firmware/blackpill_bridge"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../firmware/bridge"),
+        home().join("Project/PLL-Studio/firmware/bridge"),
     ];
     cands
         .into_iter()
-        .find(|p| p.join("Core/Src/main.c").is_file())
+        .find(|p| p.join("common/bridge.c").is_file())
         .map(|p| p.canonicalize().unwrap_or(p))
-        .unwrap_or_else(|| docs().join("blackpill_bridge"))
+        .unwrap_or_else(|| docs().join("bridge"))
+}
+
+/// A bridge board: a folder of the root with a Makefile and a wiring.json.
+#[derive(Clone, Debug)]
+pub struct Board {
+    pub id: String,
+    pub dir: PathBuf,
+    pub wiring: Value,
+}
+
+impl Board {
+    fn mcu(&self, k: &str) -> String {
+        self.wiring["mcu"][k].as_str().unwrap_or("").to_string()
+    }
+    pub fn short(&self) -> String {
+        let s = self.mcu("short");
+        if s.is_empty() { self.id.clone() } else { s }
+    }
+}
+
+pub fn boards(root: &Path) -> Vec<Board> {
+    let mut v: Vec<Board> = std::fs::read_dir(root)
+        .map(|rd| rd.flatten().map(|e| e.path()).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|d| d.join("Makefile").is_file())
+        .filter_map(|d| {
+            let wiring: Value = serde_json::from_str(&std::fs::read_to_string(d.join("wiring.json")).ok()?).ok()?;
+            Some(Board { id: d.file_name()?.to_string_lossy().into_owned(), dir: d, wiring })
+        })
+        .collect();
+    // Black Pill first (the default), then by name.
+    v.sort_by_key(|b| (b.id != "blackpill", b.id.clone()));
+    v
+}
+
+/// The selected board, or the first one when the saved id is gone.
+fn board(s: &CodeSettings) -> Option<Board> {
+    let all = boards(&bridge_root());
+    all.iter().find(|b| b.id == s.board).or(all.first()).cloned()
+}
+
+fn board_dir(s: &CodeSettings) -> PathBuf {
+    board(s).map(|b| b.dir).unwrap_or_else(|| bridge_root().join("blackpill"))
 }
 
 /// Create the folders and the starting files once.
@@ -151,8 +212,8 @@ fn seed(s: &CodeSettings) {
             let _ = std::fs::write(sd.join(name), text);
         }
     }
-    let k = sketch_dir();
-    if !k.join("Core/Src/main.c").is_file() {
+    let k = bridge_root();
+    if !k.join("common/bridge.c").is_file() {
         for (rel, text) in BRIDGE {
             let p = k.join(rel);
             if let Some(d) = p.parent() {
@@ -327,19 +388,23 @@ fn allowed(s: &CodeSettings, path: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(path);
     let parent = p.parent().ok_or("неверный путь")?;
     let parent = parent.canonicalize().map_err(|e| format!("{}: {e}", parent.display()))?;
-    let k = sketch_dir();
-    let roots = [scripts_dir(s), k.join("Core/Src"), k.join("Core/Inc"), k];
+    let root = bridge_root();
+    let mut roots = vec![scripts_dir(s), root.join("common"), root.clone()];
+    for b in boards(&root) {
+        roots.extend([b.dir.join("Core/Src"), b.dir.join("Core/Inc"), b.dir]);
+    }
     let ok = roots.iter().any(|r| r.canonicalize().is_ok_and(|r| parent == r));
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
     let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    if !ok || !(["pll", "txt", "h", "c", "ld"].contains(&ext.as_str()) || name == "Makefile") {
+    if !ok || !(["pll", "txt", "h", "c", "ld", "mk", "json", "md"].contains(&ext.as_str()) || name == "Makefile") {
         return Err(format!("файл вне папок студии: {path}"));
     }
     Ok(parent.join(p.file_name().ok_or("неверный путь")?))
 }
 
-fn sketch_version(dir: &Path) -> Option<String> {
-    let t = std::fs::read_to_string(dir.join("Core/Src/main.c")).ok()?;
+/// Protocol version in common/bridge.c (BRIDGE_VERSION "PLLBRIDGE x.y").
+fn sketch_version(root: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(root.join("common/bridge.c")).ok()?;
     let i = t.find("\"PLLBRIDGE ")?;
     let rest = &t[i + 11..];
     Some(rest.split(|c: char| c == ' ' || c == '"').next()?.to_string())
@@ -437,8 +502,8 @@ fn start_job(ctx: &CodeCtx, kind: &str) -> Result<(), String> {
         ));
     }
     let make = find_tool("make").expect("checked");
-    let dir = sketch_dir();
-    let want = sketch_version(&dir);
+    let dir = board_dir(&s);
+    let want = sketch_version(&bridge_root());
     *ctx.job.lock().unwrap() = JobState { kind: kind.into(), running: true, ..Default::default() };
     let job = ctx.job.clone();
     let kind = kind.to_string();
@@ -471,8 +536,8 @@ fn start_job(ctx: &CodeCtx, kind: &str) -> Result<(), String> {
 }
 
 /// Open the bridge firmware in Pill Studio (SWD: registers, g_bridge, faults).
-fn open_pill() -> Result<String, String> {
-    let dir = sketch_dir();
+fn open_pill(s: &CodeSettings) -> Result<String, String> {
+    let dir = board_dir(s);
     let d = dir.to_string_lossy().into_owned();
     if cfg!(target_os = "macos") {
         let app = ["/Applications/Pill Studio.app", &format!("{}/Applications/Pill Studio.app", home().display())]
@@ -496,13 +561,25 @@ fn s_arg(a: &Value, k: &str) -> Result<String, String> {
     a.get(k).and_then(|v| v.as_str()).map(str::to_string).ok_or(format!("нет параметра {k}"))
 }
 
-fn bridge_files(k: &Path) -> Vec<Value> {
-    let mut v = list(&k.join("Core/Src"), &["c"]);
-    v.extend(list(&k.join("Core/Inc"), &["h"]));
-    for name in ["Makefile", "STM32F411CEUX_FLASH.ld"] {
-        let p = k.join(name);
+fn file_entry(p: &Path, name: &str) -> Value {
+    json!({ "name": name, "path": p.to_string_lossy(), "mtime_ms": mtime_ms(p), "size": std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) })
+}
+
+/// Board files first, then the shared protocol under «common/».
+fn bridge_files(b: &Path, root: &Path) -> Vec<Value> {
+    let mut v = list(&b.join("Core/Src"), &["c"]);
+    v.extend(list(&b.join("Core/Inc"), &["h"]));
+    v.extend(list(b, &["ld"]));
+    for name in ["Makefile", "wiring.json"] {
+        let p = b.join(name);
         if p.is_file() {
-            v.push(json!({ "name": name, "path": p.to_string_lossy(), "mtime_ms": mtime_ms(&p), "size": std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0) }));
+            v.push(file_entry(&p, name));
+        }
+    }
+    for name in ["bridge.c", "board.h", "startup.c", "common.mk"] {
+        let p = root.join("common").join(name);
+        if p.is_file() {
+            v.push(file_entry(&p, &format!("common/{name}")));
         }
     }
     v
@@ -512,19 +589,32 @@ fn info(ctx: &CodeCtx) -> Value {
     let s = &ctx.settings;
     seed(s);
     let sd = scripts_dir(s);
-    let kd = sketch_dir();
+    let root = bridge_root();
+    let all = boards(&root);
+    let cur = board(s);
+    let kd = cur.as_ref().map(|b| b.dir.clone()).unwrap_or_else(|| root.join("blackpill"));
+    let (title, hint) = match &cur {
+        Some(b) => (format!("Мост {}", b.short()), format!("{}, C, make + OpenOCD", b.mcu("chip"))),
+        None => ("Мост".to_string(), "нет папок плат в firmware/bridge".to_string()),
+    };
     json!({
         "settings": s,
         "projects": [
             { "id": "scripts", "title": "Сценарии", "hint": "регистры 8V97051 (.pll)", "dir": sd.to_string_lossy(), "files": list(&sd, &["pll", "txt"]) },
-            { "id": "bridge", "title": "Мост Black Pill", "hint": "STM32F411, C, make + OpenOCD", "dir": kd.to_string_lossy(), "files": bridge_files(&kd) },
+            { "id": "bridge", "title": title, "hint": hint, "dir": kd.to_string_lossy(), "files": bridge_files(&kd, &root) },
         ],
+        "board": cur.as_ref().map(|b| b.id.clone()),
+        "boards": all.iter().map(|b| json!({
+            "id": b.id, "short": b.short(), "name": b.mcu("name"), "chip": b.mcu("chip"),
+            "dir": b.dir.to_string_lossy(), "wiring": b.wiring,
+        })).collect::<Vec<_>>(),
+        "bridge_root": root.to_string_lossy(),
         "editors": EDITORS.iter().map(|(id, label)| json!({
             "id": id, "label": label,
             "found": matches!(*id, "auto" | "custom") || find_editor(id).is_some(),
         })).collect::<Vec<_>>(),
         "tools": tools().into_iter().map(|(n, p)| json!({ "name": n, "path": p })).collect::<Vec<_>>(),
-        "sketch_version": sketch_version(&kd),
+        "sketch_version": sketch_version(&root),
         "elf": kd.join(BRIDGE_ELF).is_file().then(|| kd.join(BRIDGE_ELF).to_string_lossy().into_owned()),
         "pill_studio": cfg!(target_os = "macos") && Path::new("/Applications/Pill Studio.app").is_dir(),
     })
@@ -609,7 +699,7 @@ pub fn handle(ctx: &mut CodeCtx, cmd: &str, a: &Value) -> Result<Value, String> 
             Ok(json!(ctx.job.lock().unwrap().clone()))
         }
         "job_poll" => Ok(json!(ctx.job.lock().unwrap().clone())),
-        "open_pill" => Ok(json!({ "dir": open_pill()? })),
+        "open_pill" => Ok(json!({ "dir": open_pill(&ctx.settings)? })),
         other => Err(format!("неизвестная команда code_{other}")),
     }
 }
@@ -644,6 +734,20 @@ mod tests {
         for (name, text) in EXAMPLES {
             assert!(pll_core::script::lint(text).is_empty(), "{name}");
         }
-        assert_eq!(sketch_version(&sketch_dir()).as_deref(), Some("1.0"));
+        assert_eq!(sketch_version(&bridge_root()).as_deref(), Some("1.0"));
+    }
+
+    #[test]
+    fn both_bridge_boards_are_found_with_their_wiring() {
+        let all = boards(&bridge_root());
+        let ids: Vec<&str> = all.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(&ids[..2], ["blackpill", "bluepill"]);
+        assert_eq!(all[1].short(), "Blue Pill");
+        assert_eq!(all[1].wiring["mcu"]["left"].as_array().map(|a| a.len()), Some(20));
+        // a file of the shared protocol and of a board can be opened, a build product cannot
+        let s = CodeSettings::default();
+        assert!(allowed(&s, &bridge_root().join("common/bridge.c").to_string_lossy()).is_ok());
+        assert!(allowed(&s, &bridge_root().join("bluepill/Core/Src/board.c").to_string_lossy()).is_ok());
+        assert!(allowed(&s, &bridge_root().join("bluepill/build/pll_bridge.bin").to_string_lossy()).is_err());
     }
 }

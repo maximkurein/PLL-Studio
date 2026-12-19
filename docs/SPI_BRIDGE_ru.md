@@ -1,8 +1,8 @@
 # SPI-мост на Black Pill: прошивка, подключение, протокол
 
-Связанное: [Первый запуск](FIRST_RUN_ru.md) · [START.md](../START.md) · [SECURITY.md](../SECURITY.md) · прошивка [`firmware/blackpill_bridge`](../firmware/blackpill_bridge/Core/Src/main.c)
+Связанное: [Первый запуск](FIRST_RUN_ru.md) · [START.md](../START.md) · [SECURITY.md](../SECURITY.md) · прошивка [`firmware/bridge`](../firmware/bridge/README.md)
 
-По схеме EVB Rev A штатный путь — **FTDI U5 → I²C → SC18IS602 U4 → SPI**; он поддерживается экспериментальным [штатным USB-транспортом PLL Studio](NATIVE_USB_ru.md). Внешний мост быстрее (свипы, прыжки) и даёт выводы CE, MUTE и LD. Мост — плата **Black Pill (STM32F411CEU6)**, та же, что в Pill Studio. Arduino и arduino-cli не нужны.
+По схеме EVB Rev A штатный путь — **FTDI U5 → I²C → SC18IS602 U4 → SPI**; он поддерживается экспериментальным [штатным USB-транспортом PLL Studio](NATIVE_USB_ru.md). Внешний мост быстрее (свипы, прыжки) и даёт выводы CE, MUTE и LD. Мост — плата **Black Pill (STM32F411CEU6)** или **Blue Pill (STM32F103C8T6)**, те же, что в Pill Studio; выводы у них одинаковые, так что жгут подходит к любой. Свою плату можно добавить папкой ([firmware/bridge/README.md](../firmware/bridge/README.md)). Arduino и arduino-cli не нужны.
 
 <p align="center">
   <img src="images/hardware-setup.svg" alt="Схема подключения SPI-моста к плате EVB" width="100%">
@@ -10,31 +10,31 @@
 
 ## Что нужно
 
-- Black Pill F411CE, ST-Link (SWD) и USB-UART адаптер 3.3 В — те же, что для Pill Studio.
+- Black Pill F411CE или Blue Pill F103C8, ST-Link (SWD) и USB-UART адаптер 3.3 В — те же, что для Pill Studio.
 - `arm-none-eabi-gcc`, `make`, `openocd` (Mac: `brew install --cask gcc-arm-embedded`, `brew install open-ocd`).
 
 ## Сборка и прошивка
 
-Из PLL Studio: «Правка кода» → проект «Мост Black Pill» → **⚡ Собрать и прошить** (⌘/Ctrl+Enter). Студия выполняет `make`, затем `make flash` (OpenOCD через ST-Link: запись, сверка flash, сброс) и спрашивает мост `?` по порту из настроек. Ответ `PLLBRIDGE 1.0 blackpill-f411` с той же версией, что в исходнике, — прошивка на месте.
+Из PLL Studio: «Правка кода» → «Настройки» → «Плата моста», затем проект «Мост …» → **⚡ Собрать и прошить** (⌘/Ctrl+Enter). Студия выполняет `make`, затем `make flash` (OpenOCD через ST-Link: запись, сверка flash, сброс) и спрашивает мост `?` по порту из настроек. Ответ `PLLBRIDGE 1.0 blackpill-f411` (или `bluepill-f103`) с той же версией, что в исходнике, — прошивка на месте.
 
 Из терминала:
 
 ```bash
-cd firmware/blackpill_bridge
+cd firmware/bridge/blackpill   # или bluepill
 make            # build/pll_bridge.elf, .bin, .hex
 make flash      # OpenOCD: program, verify, reset
-make probe      # ST-Link видит STM32F411
+make probe      # ST-Link видит кристалл
 ```
 
-Отладка — в Pill Studio: кнопка «Открыть в Pill Studio» на «Правке кода» или «Регулировке» открывает эту папку как проект Black Pill (SWD, регистры периферии, счётчики `g_bridge`: кадры, последнее слово, ответ MUX_OUT, переполнения UART; `g_fault` — номер вектора последнего сбоя).
+Отладка — в Pill Studio: кнопка «Открыть в Pill Studio» на «Правке кода» или «Регулировке» открывает папку выбранной платы как проект Black Pill или Blue Pill (SWD, регистры периферии, счётчики `g_bridge`: кадры, последнее слово, ответ MUX_OUT, переполнения UART; `g_fault` — номер вектора последнего сбоя).
 
 ## Подключение
 
-Интерактивная схема — в PLL Studio («Подключение», кнопка «Схема соединения» на «Правке кода» и «Регулировке») и в Pill Studio на «Обзоре» проекта моста. Обе рисуют [`wiring.json`](../firmware/blackpill_bridge/wiring.json): меняете соединение — правьте этот файл.
+Интерактивная схема — в PLL Studio («Подключение», кнопка «Схема соединения» на «Правке кода» и «Регулировке») и в Pill Studio на «Обзоре» проекта моста. Обе рисуют `wiring.json` платы ([Black Pill](../firmware/bridge/blackpill/wiring.json), [Blue Pill](../firmware/bridge/bluepill/wiring.json)): меняете соединение — правьте этот файл.
 
-| Black Pill | 8V97051 / EVB | Примечание |
+| Black Pill и Blue Pill | 8V97051 / EVB | Примечание |
 |---|---|---|
-| PA5 (SPI1_SCK) | SCLK, вывод 1 | 1 МГц по умолчанию, команда `SPI` до 8 МГц |
+| PA5 (SPI1_SCK) | SCLK, вывод 1 | 1 МГц по умолчанию, команда `SPI` до 8 МГц (Blue Pill — до 4 МГц) |
 | PA7 (SPI1_MOSI) | SDI, вывод 2 | |
 | PA4 | nCS, вывод 3 | защёлкивание по фронту |
 | PA6 (SPI1_MISO) | MUX_OUT, вывод 30 | для чтения MUX_OUT = 111 (SDO) — так в стартовой конфигурации |
@@ -61,7 +61,7 @@ make probe      # ST-Link видит STM32F411
 | `CE 0\|1` | `OK` | уровень CE |
 | `MUTE 0\|1` | `OK` | уровень MUTE (0 — заглушить) |
 | `LD` | `OK 0\|1` | чтение LD |
-| `SPI <hz>` | `OK` | частота SCLK, округляется вниз до 16 МГц / 2ⁿ |
+| `SPI <hz>` | `OK` | частота SCLK, округляется вниз: Black Pill 16 МГц / 2ⁿ (до 8 МГц), Blue Pill 8 МГц / 2ⁿ (до 4 МГц) |
 
 Ошибки: `ERR <текст>`.
 

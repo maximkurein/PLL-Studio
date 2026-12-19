@@ -66,7 +66,7 @@ impl Link for VirtualChip {
     }
 }
 
-/// Text protocol over a serial port (see firmware/blackpill_bridge):
+/// Text protocol over a serial port (see firmware/bridge):
 ///   `?`            → `PLLBRIDGE <version> <board>`
 ///   `X hhhhhhhh`   → `OK hhhhhhhh`   (32-bit full-duplex frame)
 ///   `CE 0|1`, `MUTE 0|1` (pin level) → `OK`

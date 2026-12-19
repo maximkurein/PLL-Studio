@@ -85,18 +85,18 @@ export function AdjustView() {
         subtitle="Настройка конкретной платы по приборам: поправка опорного генератора по частотомеру, ток накачки под фильтр петли, захват по диапазону и уровень выхода. Итог хранится паспортом платы."
         actions={
           <>
-            <Button size="sm" variant={wiring ? "primary" : "outline"} onClick={() => setWiring(!wiring)} title="Black Pill ↔ EVB, USB-UART, ST-Link">
+            <Button size="sm" variant={wiring ? "primary" : "outline"} onClick={() => setWiring(!wiring)} title="Плата моста ↔ EVB, USB-UART, ST-Link">
               Схема соединения
             </Button>
             {isTauri && (
               <Button
                 size="sm"
                 variant="outline"
-                title="Мост Black Pill в Pill Studio: SWD, регистры, счётчики g_bridge"
+                title="Прошивка моста в Pill Studio: SWD, регистры, счётчики g_bridge"
                 onClick={async () => {
                   try {
                     await codeCall("open_pill");
-                    toast("info", "Pill Studio открывает мост Black Pill — регулировку продолжайте здесь");
+                    toast("info", "Pill Studio открывает прошивку моста — регулировку продолжайте здесь");
                   } catch (e) {
                     toast("err", String(e));
                   }
@@ -123,7 +123,7 @@ export function AdjustView() {
         }
       />
       {wiring && (
-        <Card title="Как соединить платы" subtitle="Black Pill — мост SPI к EVB; USB-UART — связь с PLL Studio; ST-Link — прошивка и отладка в Pill Studio">
+        <Card title="Как соединить платы" subtitle="Плата моста (Black Pill, Blue Pill…) — SPI к EVB; USB-UART — связь с PLL Studio; ST-Link — прошивка и отладка в Pill Studio">
           <BridgeWiring compact />
         </Card>
       )}

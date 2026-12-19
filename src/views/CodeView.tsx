@@ -174,7 +174,7 @@ export function CodeView() {
         const what: Record<string, [string, string]> = {
           compile: ["Мост собран", "Сборка моста не удалась — см. журнал"],
           flash: [j.ident ? `Мост прошит и ответил: ${j.ident}` : "Мост прошит (OpenOCD: verify OK)", "Прошивка моста не удалась — см. журнал"],
-          probe: ["ST-Link видит Black Pill", "ST-Link не видит плату — см. журнал"],
+          probe: ["ST-Link видит плату моста", "ST-Link не видит плату — см. журнал"],
           verify: [`Мост ответил: ${j.ident ?? "?"}`, "Мост не ответил на «?» — см. журнал"],
         };
         const [good, bad] = what[j.kind] ?? ["Готово", "Ошибка"];
@@ -252,7 +252,7 @@ export function CodeView() {
   const openPill = async () => {
     try {
       await codeCall("open_pill");
-      toast("info", "Pill Studio открывает мост Black Pill. Если она уже была открыта — выберите проект blackpill_bridge в её списке проектов.");
+      toast("info", `Pill Studio открывает ${info?.projects[1]?.title ?? "мост"}. Если она уже была открыта — выберите проект ${info?.board ?? ""} в её списке проектов.`);
     } catch (e) {
       toast("err", String(e));
     }
@@ -356,7 +356,7 @@ export function CodeView() {
         icon={<Code2 size={21} />}
         subtitle={
           <>
-            Сценарии регистров 8V97051 и прошивка SPI-моста на Black Pill: правка здесь или в своём редакторе, проверка при
+            Сценарии регистров 8V97051 и прошивка SPI-моста (Black Pill, Blue Pill или своя плата): правка здесь или в своём редакторе, проверка при
             сохранении, выполнение на плате и «⚡ Собрать и прошить» для моста (make + OpenOCD, как в Pill Studio).
           </>
         }
@@ -443,7 +443,7 @@ export function CodeView() {
               <span className="flex items-center gap-2">
                 {fileName}
                 {dirty && <Badge tone="warn">не сохранён</Badge>}
-                {!script && info?.sketch_version && <Badge tone="muted">PLLBRIDGE {info.sketch_version} · Black Pill</Badge>}
+                {!script && info?.sketch_version && <Badge tone="muted">PLLBRIDGE {info.sketch_version} · {info.boards.find((b) => b.id === info.board)?.short ?? ""}</Badge>}
               </span>
             }
             subtitle={path ?? "в памяти браузера"}
@@ -536,7 +536,7 @@ export function CodeView() {
           {script ? (
             <ReportCard report={report} onLine={goLine} link={snap.link.name} />
           ) : (
-            <JobCard job={job} info={info} busy={jobBusy} onJob={(k) => void startJob(k)} onPill={() => void openPill()} onSettings={() => setShowSettings(true)} />
+            <JobCard job={job} info={info} busy={jobBusy} onJob={(k) => void startJob(k)} onPill={() => void openPill()} onSettings={() => setShowSettings(true)} onBoard={(id) => void setSetting({ board: id })} />
           )}
         </div>
       </div>
@@ -659,6 +659,7 @@ function JobCard({
   onJob,
   onPill,
   onSettings,
+  onBoard,
 }: {
   job: CodeJob | null;
   info: CodeInfo | null;
@@ -666,6 +667,7 @@ function JobCard({
   onJob: (k: "probe" | "verify") => void;
   onPill: () => void;
   onSettings: () => void;
+  onBoard: (id: string) => void;
 }) {
   const box = useRef<HTMLPreElement>(null);
   const [wiring, setWiring] = useState(false);
@@ -673,15 +675,16 @@ function JobCard({
     if (box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [job?.lines.length]);
   const s = info?.settings;
+  const cur = info?.boards.find((b) => b.id === info.board);
   const missing = info?.tools.filter((t) => !t.path).map((t) => t.name) ?? [];
   const title: Record<string, string> = { compile: "Сборка моста", flash: "Сборка и прошивка моста", probe: "Проверка ST-Link", verify: "Ответ моста" };
   return (
     <Card
-      title={job ? `${title[job.kind] ?? job.kind}${job.running ? "…" : job.ok ? " — готово" : " — ошибка"}` : "Мост Black Pill: сборка и прошивка"}
-      subtitle={`ST-Link → SWD Black Pill · порт моста ${s?.port || "не выбран"}${info?.elf ? " · ELF собран" : ""}`}
+      title={job ? `${title[job.kind] ?? job.kind}${job.running ? "…" : job.ok ? " — готово" : " — ошибка"}` : `${info?.projects[1]?.title ?? "Мост"}: сборка и прошивка`}
+      subtitle={`ST-Link → SWD ${cur?.short ?? "платы"} · порт моста ${s?.port || "не выбран"}${info?.elf ? " · ELF собран" : ""}`}
       actions={
         <>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onJob("probe")} title="make probe: OpenOCD видит STM32F411 через ST-Link">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onJob("probe")} title={`make probe: OpenOCD видит ${cur?.chip ?? "кристалл"} через ST-Link`}>
             ST-Link
           </Button>
           <Button size="sm" variant="ghost" disabled={busy || !s?.port} onClick={() => onJob("verify")} title="Спросить мост «?» по его порту">
@@ -690,7 +693,7 @@ function JobCard({
           <Button size="sm" variant="ghost" icon={<Settings2 size={13} />} onClick={onSettings}>
             Порт
           </Button>
-          <Button size="sm" variant={wiring ? "primary" : "ghost"} onClick={() => setWiring(!wiring)} title="Как соединить Black Pill, EVB, USB-UART и ST-Link">
+          <Button size="sm" variant={wiring ? "primary" : "ghost"} onClick={() => setWiring(!wiring)} title="Как соединить плату моста, EVB, USB-UART и ST-Link">
             Схема соединения
           </Button>
           {info?.pill_studio && (
@@ -715,7 +718,7 @@ function JobCard({
       </Hint>
       {wiring && (
         <div className="mt-3">
-          <BridgeWiring compact />
+          <BridgeWiring compact board={info?.board ?? undefined} onBoard={onBoard} />
         </div>
       )}
       {job && (
@@ -759,6 +762,15 @@ function SettingsCard({
         <label className="space-y-1">
           <div className="text-muted">Своя команда ({"{file}"} и {"{line}"})</div>
           <input value={cmd} onChange={(e) => setCmd(e.target.value)} onBlur={() => cmd !== s.editor_cmd && void onSet({ editor_cmd: cmd })} placeholder='subl {file}:{line}' className={cx(inp, "w-full")} />
+        </label>
+        <label className="space-y-1">
+          <div className="text-muted">Плата моста</div>
+          <Select
+            value={info.board ?? ""}
+            onChange={(v) => void onSet({ board: v })}
+            options={info.boards.map((b) => ({ value: b.id, label: `${b.short} · ${b.chip}` }))}
+            className="w-full"
+          />
         </label>
         <label className="space-y-1">
           <div className="text-muted flex items-center gap-2">
