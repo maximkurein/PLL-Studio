@@ -47,11 +47,14 @@ const RX = 590;
 const SWD_Y = 520;
 const swdX = (i: number) => 455 + i * 30;
 
-const BOX: Record<string, { x0: number; x1: number; y0: number; row: number }> = {
-  evb: { x0: 760, x1: 985, y0: 60, row: 40 },
+type BoxDef = { x0: number; x1: number; y0: number; row: number };
+const LEFT_BOX: Record<string, BoxDef> = {
   uart: { x0: 20, x1: 250, y0: 140, row: 40 },
   stlink: { x0: 20, x1: 250, y0: 360, row: 36 },
 };
+/** Any board other than the USB-UART and the ST-Link is the target on the right (click, EVB, …). */
+const TARGET_BOX: BoxDef = { x0: 760, x1: 985, y0: 60, row: 40 };
+const boxOf = (id: string): BoxDef => LEFT_BOX[id] ?? TARGET_BOX;
 
 type Where = { x: number; y: number; side: "left" | "right" | "swd" };
 
@@ -78,7 +81,7 @@ function layout(W: Wiring) {
   const rowIndex = new Map<number, number>();
   const chanIndex = new Map<number, number>();
   for (const b of W.boards) {
-    const box = BOX[b.id];
+    const box = boxOf(b.id);
     const ws = W.wires
       .map((w, i) => ({ i, p: mcuPin(W, w, b.side) }))
       .filter((x) => W.wires[x.i].board === b.id && x.p);
@@ -140,7 +143,7 @@ export function BridgeWiring({ compact, board, onBoard }: { compact?: boolean; b
 
   const paths = W.wires.map((w, i) => {
     const b = boardOf(w.board);
-    const box = BOX[w.board];
+    const box = boxOf(w.board);
     const from = mcuPin(W, w, b?.side ?? "right");
     if (!b || !box || !from) return null;
     const k = chanIndex.get(i)!;
@@ -269,14 +272,14 @@ export function BridgeWiring({ compact, board, onBoard }: { compact?: boolean; b
 
         {/* other boards */}
         {W.boards.map((b) => {
-          const box = BOX[b.id];
+          const box = boxOf(b.id);
           if (!box) return null;
           const rows = W.wires.map((w, i) => ({ w, i })).filter((r) => r.w.board === b.id);
           const h = 30 + rows.length * box.row + 10;
           const right = b.side === "right";
           return (
             <g key={b.id}>
-              <rect x={box.x0} y={box.y0} width={box.x1 - box.x0} height={h} rx={10} fill="var(--panel-2)" stroke={b.id === "evb" ? "var(--accent)" : "var(--line-2)"} />
+              <rect x={box.x0} y={box.y0} width={box.x1 - box.x0} height={h} rx={10} fill="var(--panel-2)" stroke={!LEFT_BOX[b.id] ? "var(--accent)" : "var(--line-2)"} />
               <text x={(box.x0 + box.x1) / 2} y={box.y0 + 22} textAnchor="middle" fontSize={12.5} fontWeight={700} fill="var(--fg)">
                 {b.name}
               </text>
